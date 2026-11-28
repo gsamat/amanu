@@ -19,6 +19,27 @@ struct SubprocessTests {
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
     }
+    // An npm-installed `codex` is `#!/usr/bin/env node`, and node sits in the
+    // same bin directory, which a launched app's PATH does not include (#47).
+    @Test("A script finds the interpreter installed beside it")
+    func interpreterBesideExecutable() throws {
+        let bin = FileManager.default.temporaryDirectory
+            .appendingPathComponent("amanu-bin-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: bin) }
+        let interpreter = bin.appendingPathComponent("amanu-fake-node")
+        let tool = bin.appendingPathComponent("tool")
+        try "#!/bin/sh\necho ran\n".write(to: interpreter, atomically: true, encoding: .utf8)
+        try "#!/usr/bin/env amanu-fake-node\n".write(to: tool, atomically: true, encoding: .utf8)
+        for file in [interpreter, tool] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+
+        let result = try Subprocess.runSync(executable: tool.path, arguments: [], timeout: 5)
+        #expect(result.status == 0)
+        #expect(String(decoding: result.stdout, as: UTF8.self) == "ran\n")
+    }
+
     @Test("Large stdin and stderr do not block each other")
     func concurrentStreams() async throws {
         let input = String(repeating: "meeting transcript\n", count: 20_000)
