@@ -12,7 +12,7 @@ struct MicDownmixTests {
     /// so it maps no input channel to the output and writes digital zeros — a
     /// mic track of silence with a perfectly normal duration.
     @Test("A mic on input 1 of a multichannel interface reaches the mono track",
-          arguments: [2, 14] as [UInt32])
+          arguments: [2, 3, 14] as [UInt32])
     func firstInputOfDiscreteLayoutIsKept(channels: UInt32) throws {
         let layout = try #require(AVAudioChannelLayout(
             layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channels))
