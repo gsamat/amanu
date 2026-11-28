@@ -141,6 +141,13 @@ struct TranscriptionInputs {
                 log("\(track.file) holds no audio — \(track.speaker) is silent in this recording")
                 continue
             }
+            // Frames of nothing but zeros are as silent as no frames, and an
+            // engine handed them invents text: Whisper writes "Thank you."
+            // every 30 seconds of a muted system tap (#69).
+            if track.channel == nil, Self.holdsOnlySilence(storedAudio) {
+                log("\(track.file) is digital silence — \(track.speaker) is silent in this recording")
+                continue
+            }
 
             var file = storedAudio
             var temporary: URL?
@@ -194,6 +201,26 @@ struct TranscriptionInputs {
         if bytes == 0 { return true }
         guard let file = try? AVAudioFile(forReading: url) else { return false }
         return file.length == 0
+    }
+
+    /// Below −60 dBFS: under the noise floor of any live microphone or of a
+    /// call's far end, so only a tap that delivered zeros stays beneath it.
+    static let silenceCeiling: Float = 0.001
+
+    /// A track whose every sample stays under `silenceCeiling`. Stops at the
+    /// first louder sample, so a track with sound in it costs one read. A
+    /// track that cannot be read or measured is not called silent: the
+    /// engine's own error is the better answer for it.
+    static func holdsOnlySilence(_ url: URL) -> Bool {
+        guard let file = try? AVAudioFile(forReading: url),
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000)
+        else { return false }
+        while file.framePosition < file.length {
+            guard (try? file.read(into: buffer)) != nil, buffer.frameLength > 0,
+                  let peak = AudioLevel.peak(of: buffer), peak < silenceCeiling
+            else { return false }
+        }
+        return true
     }
 
     /// One pass over mixed.m4a, speaker taken from the engine's diarization
