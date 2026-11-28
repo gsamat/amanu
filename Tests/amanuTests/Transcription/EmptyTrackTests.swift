@@ -39,6 +39,39 @@ struct EmptyTrackTests {
         #expect(!TranscriptionFailurePolicy.hasGivenUp(on: dir))
     }
 
+    /// A system tap that delivered nothing but zeros for the whole meeting
+    /// sent Whisper a line of "Thank you." every 30 seconds (#69).
+    @Test("A track of digital silence is not sent to the engine")
+    func digitallySilentTrackIsSkipped() async throws {
+        let recordings = try TestRecordings()
+        defer { recordings.remove() }
+        let dir = try recordings.session("2026-09-28-a")
+        let system = dir.appendingPathComponent("system.caf")
+        try FileManager.default.removeItem(at: system)
+        try TestAudio.write(to: system, seconds: 3) { _, _ in 0 }
+        let engine = Self.strictLocalEngine()
+
+        try await TranscriptionCoordinator(engine: engine, onStop: { nil }).transcribeNow(dir)
+
+        #expect(PostProcessor.readTranscript(dir)?.segments.map(\.speaker) == ["me"])
+        #expect(engine.counts.heard.map(\.lastPathComponent) == ["mic.caf"])
+    }
+
+    @Test("A quiet track that is not silence is still transcribed")
+    func quietTrackIsTranscribed() async throws {
+        let recordings = try TestRecordings()
+        defer { recordings.remove() }
+        let dir = try recordings.session("2026-09-28-a")
+        let system = dir.appendingPathComponent("system.caf")
+        try FileManager.default.removeItem(at: system)
+        try TestAudio.writeTone(to: system, seconds: 3, frequency: 440, amplitude: 0.005)
+        let engine = Self.strictLocalEngine()
+
+        try await TranscriptionCoordinator(engine: engine, onStop: { nil }).transcribeNow(dir)
+
+        #expect(engine.counts.heard.map(\.lastPathComponent).sorted() == ["mic.caf", "system.caf"])
+    }
+
     @Test("A zero-byte track is silence too")
     func zeroByteTrackIsSilent() async throws {
         let recordings = try TestRecordings()
