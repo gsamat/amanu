@@ -54,6 +54,16 @@ actor OpenAITranscriptionEngine: TranscriptionEngine {
     /// The API's own per-request ceiling. Not a guess: 25 MB is what the
     /// documentation states and what a larger file is refused with.
     static let defaultRequestLimit: Int64 = 25 * 1_048_576
+    /// The longest piece. The API refuses anything over 1400 seconds, and
+    /// five-minute pieces sent in parallel finish much faster while still
+    /// giving the diarizer plenty of each voice.
+    static let defaultDurationLimit: TimeInterval = 300
+    /// Bounded concurrency so slow uplinks do not time out or burst rate limits.
+    static let parallelPieces = 8
+    /// The API's maximum number of known speakers per request.
+    static let maxKnownVoices = 4
+    /// Tries per piece for a stream that stops before it is finished.
+    static let streamAttempts = 3
 
     nonisolated let name = "openai"
     nonisolated let model: String
@@ -69,12 +79,14 @@ actor OpenAITranscriptionEngine: TranscriptionEngine {
     /// against real audio and the real API without a meeting long enough to
     /// pass 25 MB — an hour of it, every time anyone wanted to check.
     private let requestLimit: Int64
+    private let durationLimit: TimeInterval
     private let http: CloudHTTP
 
     /// Throws rather than failing at transcribe time — a missing key should
     /// show up in the log the moment the engine is picked, not an upload later.
     init(
         requestLimit: Int64 = OpenAITranscriptionEngine.defaultRequestLimit,
+        durationLimit: TimeInterval = OpenAITranscriptionEngine.defaultDurationLimit,
         apiKey: String? = nil,
         session: URLSession = .shared,
         retry: CloudHTTP.RetryPolicy = .standard,
@@ -85,6 +97,7 @@ actor OpenAITranscriptionEngine: TranscriptionEngine {
         expected = MeetingLanguages.expected(primary: Config.transcriptionLanguage())
         model = Config.openAITranscriptionModel()
         self.requestLimit = requestLimit
+        self.durationLimit = durationLimit
         http = CloudHTTP(service: .openAI, session: session, retry: retry, sleep: sleep)
     }
 
@@ -94,37 +107,132 @@ actor OpenAITranscriptionEngine: TranscriptionEngine {
     func transcribe(_ audio: URL) async throws -> [TranscriptSegment] {
         let dir = audio.deletingLastPathComponent()
         let slices = try await sliced(audio)
+        defer { Self.discardSlices(slices, of: audio) }
+        guard let firstSlice = slices.first else { throw EngineError.empty }
         if slices.count > 1 {
             note("\(slices.count) pieces — the mix is over the API's limit")
         }
 
-        var segments: [TranscriptSegment] = []
-        for (index, slice) in slices.enumerated() {
-            let cache = cacheURL(in: dir, audio: audio, piece: index, of: slices.count)
-            let response: Response
-            if let cached = try? Data(contentsOf: cache),
-               let decoded = try? JSONDecoder().decode(Response.self, from: cached) {
-                note("reusing cached \(cache.lastPathComponent)")
-                response = decoded
-            } else {
-                let raw = try await send(slice.url)
-                response = try http.decode(Response.self, from: raw, what: "transcription")
-                try? raw.write(to: cache, options: .atomic)
+        let count = slices.count
+        let prefix: @Sendable (Int) -> String? = { count > 1 ? "\($0 + 1)" : nil }
+        let first = try await response(
+            for: firstSlice, cache: cacheURL(in: dir, audio: audio, piece: 0, of: count), voices: [])
+        let voices = prefix(0).map { Self.voices(from: first, in: firstSlice.url, labelPrefix: $0) } ?? []
+        let known = Set(voices.map(\.name))
+        var pieces = [0: Self.segments(from: first, offset: firstSlice.offset, labelPrefix: prefix(0))]
+
+        try await withThrowingTaskGroup(of: (Int, [TranscriptSegment]).self) { group in
+            var next = 1
+            func start() {
+                guard next < count else { return }
+                let (index, slice) = (next, slices[next])
+                let cache = cacheURL(in: dir, audio: audio, piece: index, of: count, voices: voices)
+                next += 1
+                group.addTask {
+                    let response = try await self.response(for: slice, cache: cache, voices: voices)
+                    return (index, Self.segments(
+                        from: response, offset: slice.offset,
+                        labelPrefix: prefix(index), known: known))
+                }
             }
-            segments += Self.segments(
-                from: response,
-                offset: slice.offset,
-                // Labels are per request, so the "A" of one piece is not the
-                // "A" of the next. Keeping them apart lets attribution settle
-                // each voice on its own evidence instead of merging two
-                // strangers who happened to be first in their piece.
-                labelPrefix: slices.count > 1 ? "\(index + 1)" : nil
-            )
+            for _ in 0..<Self.parallelPieces { start() }
+            while let (index, segments) = try await group.next() {
+                pieces[index] = segments
+                start()
+            }
         }
-        Self.discardSlices(slices, of: audio)
+        let segments = pieces.keys.sorted().flatMap { pieces[$0]! }
 
         guard !segments.isEmpty else { throw EngineError.empty }
         return segments
+    }
+
+    private func response(
+        for slice: AudioSlicer.Slice, cache: URL, voices: [Voice]
+    ) async throws -> Response {
+        if let cached = try? Data(contentsOf: cache),
+           let decoded = try? JSONDecoder().decode(Response.self, from: cached) {
+            note("reusing cached \(cache.lastPathComponent)")
+            return decoded
+        }
+        var ending = ""
+        for attempt in 1...Self.streamAttempts {
+            let raw = try await send(slice.url, voices: voices)
+            if let decoded = Self.parse(raw) {
+                try? JSONEncoder().encode(decoded).write(to: cache, options: .atomic)
+                return decoded
+            }
+            ending = String(decoding: raw.suffix(400), as: UTF8.self)
+            note("\(slice.url.lastPathComponent) stopped before it was finished"
+                + " (try \(attempt) of \(Self.streamAttempts)); it ended: \(ending)")
+        }
+        throw CloudHTTP.Failure.malformed(
+            service: CloudService.openAI.rawValue, what: "transcription", body: ending)
+    }
+
+    /// An answer sent with `stream=true`: one `transcript.text.segment` event
+    /// per utterance, pings between them, `transcript.text.done`, `[DONE]`.
+    /// Nil for a stream that reports an error or ends before it says it is done.
+    static func parse(_ raw: Data) -> Response? {
+        struct Event: Decodable {
+            let type: String
+            let text: String?
+            let speaker: String?
+            let start: TimeInterval?
+            let end: TimeInterval?
+        }
+        var segments: [Response.Segment] = []
+        for line in String(decoding: raw, as: UTF8.self).split(whereSeparator: \.isNewline)
+        where line.hasPrefix("data: ") {
+            guard let event = try? JSONDecoder().decode(Event.self, from: Data(line.dropFirst(6).utf8))
+            else { return nil }
+            switch event.type {
+            case "transcript.text.segment":
+                guard let start = event.start, let end = event.end else { return nil }
+                segments.append(.init(
+                    start: start, end: end, text: event.text ?? "", speaker: event.speaker))
+            case "transcript.text.done":
+                return Response(text: event.text, duration: nil, segments: segments)
+            case "error":
+                return nil
+            default:
+                continue
+            }
+        }
+        return nil
+    }
+
+    // MARK: - voices
+
+    struct Voice: Sendable {
+        let name: String
+        let sample: String
+    }
+
+    static func voiceSamples(
+        in segments: [Response.Segment], labelPrefix: String
+    ) -> [(name: String, start: TimeInterval, length: TimeInterval)] {
+        let bySpeaker = Dictionary(grouping: segments.filter { $0.end > $0.start }) { $0.speaker ?? "" }
+            .filter { !$0.key.isEmpty }
+        let talked = bySpeaker.mapValues { $0.reduce(0) { $0 + $1.end - $1.start } }
+        return talked.keys.sorted { (talked[$0]!, $1) > (talked[$1]!, $0) }
+            .compactMap { speaker in
+                let longest = bySpeaker[speaker]!.max { $0.end - $0.start < $1.end - $1.start }!
+                guard longest.end - longest.start >= 2 else { return nil }
+                return (labelPrefix + speaker, longest.start, min(8, longest.end - longest.start))
+            }
+            .prefix(maxKnownVoices).map { $0 }
+    }
+
+    /// Cut 2–8 s voice references from the first piece. Samples truncated below
+    /// OpenAI's 2 s minimum at piece EOF are skipped so they cannot trigger HTTP 400.
+    static func voices(from response: Response, in piece: URL, labelPrefix: String) -> [Voice] {
+        voiceSamples(in: response.segments ?? [], labelPrefix: labelPrefix).compactMap {
+            guard let wav = try? AudioClip.wav(
+                from: piece, start: $0.start, length: $0.length, minimumDuration: 2.05)
+            else { return nil }
+            return Voice(name: $0.name, sample: "data:audio/wav;base64," + wav.base64EncodedString())
+        }
     }
 
     // MARK: - slicing
@@ -132,9 +240,7 @@ actor OpenAITranscriptionEngine: TranscriptionEngine {
     private func sliced(_ audio: URL) async throws -> [AudioSlicer.Slice] {
         let whole = [AudioSlicer.Slice(url: audio, offset: 0)]
         let attributes = try? FileManager.default.attributesOfItem(atPath: audio.path)
-        guard let bytes = attributes?[.size] as? Int64, bytes > requestLimit else {
-            return whole
-        }
+        guard let bytes = attributes?[.size] as? Int64 else { return whole }
         let minBytesPerSecond: Double
         if let file = try? AVAudioFile(forReading: audio) {
             let format = file.processingFormat
@@ -147,6 +253,7 @@ actor OpenAITranscriptionEngine: TranscriptionEngine {
             bytes: bytes,
             duration: Self.duration(of: audio),
             limit: requestLimit,
+            maxDuration: durationLimit,
             minimumBytesPerSecond: minBytesPerSecond
         ) else { return whole }
         return try await AudioSlicer.slice(audio, every: length, into: Self.sliceDirectory(audio))
@@ -172,22 +279,26 @@ actor OpenAITranscriptionEngine: TranscriptionEngine {
     // MARK: - API
 
     /// One transcription request, streamed from a multipart body on disk.
-    private func send(_ audio: URL) async throws -> Data {
+    private func send(_ audio: URL, voices: [Voice]) async throws -> Data {
+        try await http.sendMultipart(
+            to: Self.endpoint, fields: Self.fields(model: model, expected: expected, voices: voices),
+            file: audio, key: apiKey,
+            what: "transcription", timeout: 300, retryTransportErrors: true)
+    }
+
+    static func fields(model: String, expected: [String], voices: [Voice]) -> [(String, String)] {
         var fields: [(String, String)] = [
             ("model", model),
             ("response_format", "diarized_json"),
-            // Required by the diarizing model for anything over 30 seconds;
-            // without it the API answers 400 rather than transcribing.
             ("chunking_strategy", "auto"),
+            ("stream", "true"),
         ]
-        if let language = Self.languageField(for: expected) {
+        if let language = languageField(for: expected) {
             fields.append(("language", language))
         }
-        // Uploading and transcribing an hour of audio outlasts the 60s default
-        // several times over, and a timeout here costs the whole meeting.
-        return try await http.sendMultipart(
-            to: Self.endpoint, fields: fields, file: audio, key: apiKey,
-            what: "transcription", timeout: 1800)
+        fields += voices.map { ("known_speaker_names[]", $0.name) }
+        fields += voices.map { ("known_speaker_references[]", $0.sample) }
+        return fields
     }
 
     /// The `language` field for a request, or nil to let the model detect.
@@ -203,13 +314,15 @@ actor OpenAITranscriptionEngine: TranscriptionEngine {
     /// Where one piece's response is cached: named for the model, the
     /// language sent, the request limit that decided the cut, and which piece
     /// of how many it is.
-    func cacheURL(in dir: URL, audio: URL, piece index: Int, of count: Int) -> URL {
+    func cacheURL(
+        in dir: URL, audio: URL, piece index: Int, of count: Int, voices: [Voice] = []
+    ) -> URL {
         ProviderCache.url(
             in: dir, provider: .openAI,
             parts: [
                 audio.lastPathComponent, model, Self.languageField(for: expected) ?? "detect",
-                "\(requestLimit)", "\(count)",
-            ],
+                "\(requestLimit)", "\(durationLimit)", "\(count)",
+            ] + voices.flatMap { [$0.name, $0.sample] },
             suffix: count > 1 ? "\(index + 1)" : nil)
     }
 
@@ -219,14 +332,15 @@ actor OpenAITranscriptionEngine: TranscriptionEngine {
     static func segments(
         from response: Response,
         offset: TimeInterval,
-        labelPrefix: String?
+        labelPrefix: String?,
+        known: Set<String> = []
     ) -> [TranscriptSegment] {
         if let segments = response.segments, !segments.isEmpty {
             return segments.compactMap { segment in
                 let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { return nil }
                 let speaker = segment.speaker.map { label in
-                    labelPrefix.map { "\($0)\(label)" } ?? label
+                    known.contains(label) ? label : labelPrefix.map { "\($0)\(label)" } ?? label
                 }
                 return TranscriptSegment(
                     start: segment.start + offset,
@@ -249,8 +363,8 @@ actor OpenAITranscriptionEngine: TranscriptionEngine {
 
     /// The slice of the API response amanu uses. Everything else it returns —
     /// usage, logprobs, the task name — is none of our business.
-    struct Response: Decodable, Sendable {
-        struct Segment: Decodable, Sendable {
+    struct Response: Codable, Sendable {
+        struct Segment: Codable, Sendable {
             let start: TimeInterval
             let end: TimeInterval
             let text: String
