@@ -70,6 +70,14 @@ enum Subprocess {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        // A launched app's PATH is /usr/bin:/bin:/usr/sbin:/sbin, so a CLI that
+        // is a `#!/usr/bin/env node` script cannot find the node installed in
+        // its own bin directory (homebrew, nvm, mise all put them together).
+        var environment = ProcessInfo.processInfo.environment
+        let toolDirectory = URL(fileURLWithPath: executable).deletingLastPathComponent().path
+        environment["PATH"] = [toolDirectory, environment["PATH"]]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ":")
+        process.environment = environment
         process.currentDirectoryURL = scratch
         process.standardInput = stdin
         process.standardOutput = stdout
