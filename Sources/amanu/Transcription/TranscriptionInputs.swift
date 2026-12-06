@@ -163,6 +163,20 @@ struct TranscriptionInputs {
 
             log("transcribing \(track.file)\(track.channel.map { " channel \($0)" } ?? "") "
                 + "(\(engine.name))")
+            // Frames of nothing but zeros are as silent as no frames, and an
+            // engine handed them invents text (e.g. Whisper writing "Thank you."
+            // every 30 s on a muted system tap, #69). Checked after channel
+            // extraction so archived stereo audio.m4a benefits too.
+            let candidate = file
+            let isSilent = await Task.detached(priority: .utility) {
+                Self.holdsOnlySilence(candidate)
+            }.value
+            if isSilent {
+                if let temporary { try? FileManager.default.removeItem(at: temporary) }
+                log("\(track.file)\(track.channel.map { " channel \($0)" } ?? "") is digital silence "
+                    + "— \(track.speaker) is silent in this recording")
+                continue
+            }
             // A failed track must not turn into a successful partial transcript:
             // successful completion allows the original audio to be discarded.
             let segments: [TranscriptSegment]
@@ -194,6 +208,30 @@ struct TranscriptionInputs {
         if bytes == 0 { return true }
         guard let file = try? AVAudioFile(forReading: url) else { return false }
         return file.length == 0
+    }
+
+    /// Below −60 dBFS: under the noise floor of any live microphone or of a
+    /// call's far end, so only a tap that delivered zeros stays beneath it.
+    static let silenceCeiling: Float = 0.001
+
+    /// A track whose every sample stays under `silenceCeiling`. Stops at the
+    /// first louder sample, so a track with sound in it costs one read. A
+    /// track that cannot be read, cannot be measured, or has an implausibly
+    /// huge frame count (such as a corrupted sparse CAF) is not called silent:
+    /// the engine's own error is the better answer for it.
+    static func holdsOnlySilence(_ url: URL) -> Bool {
+        guard let file = try? AVAudioFile(forReading: url),
+              file.length > 0,
+              file.length <= Int64(UInt32.max),
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000)
+        else { return false }
+        while file.framePosition < file.length {
+            buffer.frameLength = 0
+            guard (try? file.read(into: buffer)) != nil, buffer.frameLength > 0,
+                  let peak = AudioLevel.peak(of: buffer), peak < silenceCeiling
+            else { return false }
+        }
+        return true
     }
 
     /// One pass over mixed.m4a, speaker taken from the engine's diarization
