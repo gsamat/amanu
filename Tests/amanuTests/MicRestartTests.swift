@@ -375,4 +375,91 @@ struct MicRestartTests {
         #expect(meta["gap_ms"] as? Int == 3_600_000)
         #expect(meta["padded_ms"] as? Int == 600_000)
     }
+
+    @Test("Mid-session capture rebuilds run off the main thread and deliver back on main")
+    func rebuildRunsOffMainAndCompletesOnMain() async {
+        let runner = MicRecorder.RebuildRunner()
+        let result: (builtOnMain: Bool, completedOnMain: Bool, value: Int) =
+            await withCheckedContinuation { continuation in
+                let builtOnMain = OSAllocatedUnfairLock(initialState: true)
+                runner.run(
+                    build: { _ in
+                        builtOnMain.withLock { $0 = pthread_main_np() != 0 }
+                        return 42
+                    },
+                    discardStale: { _ in },
+                    complete: { outcome, _ in
+                        let value = (try? outcome.get()) ?? -1
+                        continuation.resume(returning: (
+                            builtOnMain.withLock { $0 },
+                            pthread_main_np() != 0,
+                            value
+                        ))
+                    })
+            }
+        #expect(!result.builtOnMain)
+        #expect(result.completedOnMain)
+        #expect(result.value == 42)
+    }
+
+    @Test("Stopping while a rebuild is wedged returns immediately and discards the stale result off main")
+    func invalidatedRebuildIsDiscardedOffMain() async {
+        let runner = MicRecorder.RebuildRunner()
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let discarded = DispatchSemaphore(value: 0)
+        let state = OSAllocatedUnfairLock(initialState: (completed: false, discardedOnMain: true))
+
+        runner.run(
+            build: { _ in
+                entered.signal()
+                release.wait()
+                return "stale-engine"
+            },
+            discardStale: { _ in
+                state.withLock { $0.discardedOnMain = pthread_main_np() != 0 }
+                discarded.signal()
+            },
+            complete: { _, _ in
+                state.withLock { $0.completed = true }
+            })
+
+        let started: Bool = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: entered.wait(timeout: .now() + 5) == .success)
+            }
+        }
+        #expect(started)
+
+        // Simulates stop() on main while build() is wedged in AVAudioEngine.inputNode.
+        let began = Date()
+        runner.invalidate()
+        #expect(Date().timeIntervalSince(began) < 0.5)
+
+        release.signal()
+        let wasDiscarded: Bool = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: discarded.wait(timeout: .now() + 5) == .success)
+            }
+        }
+        #expect(wasDiscarded)
+        let snapshot = state.withLock { $0 }
+        #expect(!snapshot.completed)
+        #expect(!snapshot.discardedOnMain)
+    }
+
+    @Test("Rebuild retry delay backs off from 2s and caps at 10s")
+    func rebuildRetryBackoff() {
+        #expect(MicRecorder.retryDelay(forAttempt: 1) == 2)
+        #expect(MicRecorder.retryDelay(forAttempt: 2) == 4)
+        #expect(MicRecorder.retryDelay(forAttempt: 3) == 8)
+        #expect(MicRecorder.retryDelay(forAttempt: 4) == 10)
+        #expect(MicRecorder.retryDelay(forAttempt: 10) == 10)
+    }
+
+    @Test("Missing or unknown audio devices are never considered usable inputs")
+    func unusableInputDevicesAreRejected() {
+        #expect(!AudioDevices.isUsableInput(nil))
+        #expect(!AudioDevices.isUsableInput(AudioObjectID(kAudioObjectUnknown)))
+    }
 }

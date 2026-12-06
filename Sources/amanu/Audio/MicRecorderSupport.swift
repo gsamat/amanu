@@ -237,6 +237,82 @@ extension MicRecorder {
     /// hundreds of megabytes for one alignment. What is left over is in
     /// meta.json, as `gap_ms` beside a smaller `padded_ms`.
     static let longestPad: TimeInterval = 10 * 60
+
+    /// Backoff between failed mid-session capture rebuilds (2s, 4s, 8s, capped
+    /// at 10s) so a transitional Bluetooth route settles without hammering HAL.
+    static func retryDelay(forAttempt attempt: Int) -> TimeInterval {
+        let exponent = Double(max(0, min(attempt - 1, 4)))
+        return min(2.0 * pow(2.0, exponent), 10.0)
+    }
+
+    /// Runs mid-session `AVAudioEngine` rebuilds off the main thread with a
+    /// generation token so `stop()` never waits on a wedged HAL call.
+    ///
+    /// A concurrent queue is used on purpose: if Apple's `-[AVAudioEngine
+    /// inputNode]` wedges inside `AVAudioIOUnit_OSX::_GetHWFormat` on a
+    /// transitional aggregate, a later recording session must not queue behind
+    /// the stuck thread, and when that call eventually unblocks, its stale
+    /// engine is discarded off the main thread.
+    final class RebuildRunner: @unchecked Sendable {
+        private let queue: DispatchQueue
+        private let generation = OSAllocatedUnfairLock(initialState: UInt64(0))
+
+        init(queue: DispatchQueue = DispatchQueue(
+            label: "me.samat.amanu.mic-rebuild", qos: .userInitiated, attributes: .concurrent
+        )) {
+            self.queue = queue
+        }
+
+        /// Advance the generation so any in-flight rebuild is treated as stale.
+        /// Never blocks on running work.
+        @discardableResult
+        func invalidate() -> UInt64 {
+            generation.withLock { value in
+                value &+= 1
+                return value
+            }
+        }
+
+        func isCurrent(_ token: UInt64) -> Bool {
+            generation.withLock { $0 == token }
+        }
+
+        @discardableResult
+        func run<Result: Sendable>(
+            build: @escaping @Sendable (_ isCurrent: @escaping @Sendable () -> Bool) throws -> Result,
+            discardStale: @escaping @Sendable (Result) -> Void,
+            complete: @escaping @Sendable (Swift.Result<Result, Error>, UInt64) -> Void
+        ) -> UInt64 {
+            let token = invalidate()
+            let checkCurrent: @Sendable () -> Bool = { [weak self] in
+                self?.isCurrent(token) ?? false
+            }
+            queue.async { [weak self] in
+                guard checkCurrent() else { return }
+                do {
+                    let built = try build(checkCurrent)
+                    guard checkCurrent() else {
+                        discardStale(built)
+                        return
+                    }
+                    DispatchQueue.main.async {
+                        guard let self, self.isCurrent(token) else {
+                            self?.queue.async { discardStale(built) }
+                            return
+                        }
+                        complete(.success(built), token)
+                    }
+                } catch {
+                    guard checkCurrent() else { return }
+                    DispatchQueue.main.async {
+                        guard let self, self.isCurrent(token) else { return }
+                        complete(.failure(error), token)
+                    }
+                }
+            }
+            return token
+        }
+    }
 }
 
 /// Writes one track's buffers to its file, in order, without making the

@@ -1,6 +1,7 @@
 import AppKit
 import ArgumentParser
 import Foundation
+import os.lock
 
 @main
 struct Amanu: ParsableCommand {
@@ -166,10 +167,30 @@ struct Run: ParsableCommand {
         app.delegate = delegate
         app.mainMenu = Self.mainMenu(settingsTarget: delegate)
 
-        let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        // Handle SIGINT/SIGTERM off the main queue with a watchdog: if the main
+        // thread is wedged (e.g. inside a stalled Core Audio HAL RPC), a signal
+        // handler scheduled only on `.main` would never run and the process
+        // would ignore SIGTERM until SIGKILL.
+        let signalQueue = DispatchQueue(label: "me.samat.amanu.signals", qos: .userInitiated)
+        let shutdownStarted = OSAllocatedUnfairLock(initialState: false)
+        func handleTerminationSignal(_ sig: Int32, message: String) {
+            FileHandle.standardError.write(Data(message.utf8))
+            DispatchQueue.main.async {
+                shutdownStarted.withLock { $0 = true }
+                MainActor.assumeIsolated { controller.shutdown() }
+            }
+            signalQueue.asyncAfter(deadline: .now() + 5) {
+                guard !shutdownStarted.withLock({ $0 }) else { return }
+                FileHandle.standardError.write(Data(
+                    "main thread unresponsive on signal \(sig) — exiting\n".utf8
+                ))
+                _exit(128 + sig)
+            }
+        }
+
+        let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: signalQueue)
         sigint.setEventHandler {
-            FileHandle.standardError.write(Data("\nshutting down\n".utf8))
-            MainActor.assumeIsolated { controller.shutdown() }
+            handleTerminationSignal(SIGINT, message: "\nshutting down\n")
         }
         sigint.resume()
         signal(SIGINT, SIG_IGN)
@@ -179,10 +200,9 @@ struct Run: ParsableCommand {
         // it kills us outright. PCM capture is recoverable after a hard kill,
         // but handling SIGTERM still turns a reboot into a clean stop with a
         // finished meta.json instead of work the next launch has to adopt.
-        let sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        let sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: signalQueue)
         sigterm.setEventHandler {
-            FileHandle.standardError.write(Data("\nSIGTERM — finalizing\n".utf8))
-            MainActor.assumeIsolated { controller.shutdown() }
+            handleTerminationSignal(SIGTERM, message: "\nSIGTERM — finalizing\n")
         }
         sigterm.resume()
         signal(SIGTERM, SIG_IGN)

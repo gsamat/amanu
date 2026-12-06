@@ -46,6 +46,27 @@ enum AudioDevices {
         channels(of: device, scope: kAudioObjectPropertyScopeInput) > 0
     }
 
+    /// Whether the device is alive according to Core Audio HAL.
+    static func isAlive(_ device: AudioObjectID) -> Bool {
+        guard device != AudioObjectID(kAudioObjectUnknown) else { return false }
+        var address = propertyAddress(kAudioDevicePropertyDeviceIsAlive)
+        var alive: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &alive) == noErr
+        else { return false }
+        return alive != 0
+    }
+
+    /// Whether a device is alive and currently exposes at least one input
+    /// stream. During a Bluetooth route teardown (e.g. AirPods taken off),
+    /// Core Audio can briefly expose a transitional device with zero input
+    /// streams; calling `AVAudioEngine.inputNode` against it can spin inside
+    /// `AVAudioIOUnit_OSX::_GetHWFormat`.
+    static func isUsableInput(_ device: AudioObjectID?) -> Bool {
+        guard let device else { return false }
+        return isAlive(device) && hasInput(device)
+    }
+
     // MARK: -
 
     private static func propertyAddress(
