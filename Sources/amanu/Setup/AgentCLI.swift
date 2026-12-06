@@ -9,8 +9,9 @@ import Foundation
 /// bundle on a DMG is deliberately excluded: the symlink would break as soon
 /// as the image was ejected.
 enum AgentCLI {
-    static let path = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".local/bin/amanu")
+    static var path: URL {
+        Home.current.url.appendingPathComponent(".local/bin/amanu")
+    }
 
     /// Homebrew's standard prefixes. Finder launches do not inherit the shell's
     /// PATH, so the app cannot ask `command -v`; these are the two locations a

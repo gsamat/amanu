@@ -54,15 +54,30 @@ enum MarkdownPreview {
             var attributes: [NSAttributedString.Key: Any] = [
                 .font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph,
             ]
-            if let link = run.link { attributes[.link] = link }
             if inline.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if block != previousBlock {
-                if result.length > 0 { result.append(NSAttributedString(string: "\n", attributes: attributes)) }
-                if !prefix.isEmpty { result.append(NSAttributedString(string: prefix, attributes: attributes)) }
+                // Keep newlines and list markers free of inline links/emphasis
+                // so a link at the start of a bullet does not turn the bullet
+                // itself into a link.
+                let plain: [NSAttributedString.Key: Any] = [
+                    .font: baseFont, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph,
+                ]
+                if result.length > 0 { result.append(NSAttributedString(string: "\n", attributes: plain)) }
+                if !prefix.isEmpty { result.append(NSAttributedString(string: prefix, attributes: plain)) }
                 previousBlock = block
+            }
+            // Meeting transcripts and LLM summaries are untrusted input: only
+            // expose web links, never `file://`, `shortcuts://`, or other schemes.
+            if let link = run.link, Self.isSafeLink(link) {
+                attributes[.link] = link
             }
             result.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
         }
         return result
+    }
+
+    static func isSafeLink(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
     }
 }

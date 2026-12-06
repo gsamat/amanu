@@ -16,6 +16,9 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     var isRecording: (() -> Bool)? {
         didSet { form.isRecording = isRecording }
     }
+    var onCalendarGranted: (() -> Void)? {
+        didSet { form.onCalendarGranted = onCalendarGranted }
+    }
     /// Called when the window has done everything it can and been dismissed.
     var onFinished: (() -> Void)?
 

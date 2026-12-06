@@ -1,4 +1,5 @@
 import AppKit
+import EventKit
 import FluidAudio
 import Foundation
 
@@ -123,6 +124,15 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         action: localised("Allow", "Разрешить"),
         grantedNote: localised("allowed", "разрешено"),
         optional: true)
+    private lazy var calendarStore = EKEventStore()
+    private let calendarPicker: NSPopover = {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        return popover
+    }()
+    /// Fired when calendar access is granted from this form, so a running
+    /// `CalendarWatcher` can start matching events without waiting for relaunch.
+    var onCalendarGranted: (() -> Void)?
 
     private let cloudSwitch = NSSwitch()
     private let cloudStatus = NSTextField(labelWithString: "")
@@ -341,7 +351,10 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         // Detection runs off the main thread: finding `claude` can mean
         // starting the login shell, and a form that freezes while it asks
         // would be a worse first impression than one that fills in.
-        Task { await detectTools() }
+        detectToolsTask?.cancel()
+        detectToolsTask = Task { [weak self] in
+            await self?.detectTools()
+        }
     }
 
     /// Put down what outlives a keystroke. The setup window calls it on the
@@ -352,6 +365,9 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     /// to stop one partway, and a bar put away is not a download abandoned.
     /// `reload` puts the bar back.
     func stop() {
+        calendarPicker.performClose(nil)
+        detectToolsTask?.cancel()
+        detectToolsTask = nil
         parakeetProgress?.invalidate()
         parakeetProgress = nil
         whisperDownloadTask?.cancel()
@@ -887,7 +903,7 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         launchRow.onAct = { [weak self] in self?.startAtLogin() }
         micRow.onAct = { [weak self] in Task { await self?.askMicrophone() } }
         audioRow.onAct = { [weak self] in Task { await self?.testSystemAudio() } }
-        calendarRow.onAct = { [weak self] in Task { await self?.askCalendar() } }
+        calendarRow.onAct = { [weak self] in self?.calendarAction() }
     }
 
     @objc private func linkClicked(_ sender: NSButton) {
@@ -1175,9 +1191,20 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         refresh()
     }
 
+    private func calendarAction() {
+        if calendarAccess == .granted {
+            guard !calendarPicker.isShown else { return }
+            calendarPicker.contentViewController = CalendarPicker(calendars: calendarStore.calendars(for: .event))
+            calendarRow.show(calendarPicker)
+        } else {
+            Task { await askCalendar() }
+        }
+    }
+
     private func askCalendar() async {
-        let state = await SetupPermissions.requestCalendar()
-        calendarGrant = state
+        let state = await SetupPermissions.requestCalendar(using: calendarStore)
+        calendarGrant = state == .granted
+        if calendarGrant { onCalendarGranted?() }
         if state == .denied { SetupPermissions.openSettings(.calendar) }
         refresh()
     }
@@ -1186,7 +1213,13 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     /// Kept because EventKit will not admit to a grant given in this process
     /// until the next launch, and a row that still says "optional" after the
     /// person has just said yes is the button looking broken all over again.
-    private var calendarGrant: SetupPermissions.State?
+    private var calendarGrant = false
+    private var detectToolsTask: Task<Void, Never>?
+
+    private var calendarAccess: SetupPermissions.State {
+        let state = SetupPermissions.calendar()
+        return state == .notAsked && calendarGrant ? .granted : state
+    }
 
     /// Play a tone and listen for it through a tap of our own.
     ///
@@ -1248,25 +1281,27 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         parakeetBar.doubleValue = 0
         parakeetBar.isHidden = false
         parakeetStatus.isHidden = false
-        gigaAMDownloadTask = Task { [self, gigaAMModelStore] in
+        gigaAMDownloadTask = Task { [weak self, gigaAMModelStore] in
+            var downloadError: Error?
             do {
-                _ = try await gigaAMModelStore.download { update in
-                    Task { @MainActor [self] in
-                        parakeetBar.isHidden = false
+                _ = try await gigaAMModelStore.download { [weak self] update in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        self.parakeetBar.isHidden = false
                         if let fraction = update.fraction {
-                            parakeetBar.isIndeterminate = false
-                            parakeetBar.doubleValue = fraction
-                            parakeetStatus.stringValue = localised(
+                            self.parakeetBar.isIndeterminate = false
+                            self.parakeetBar.doubleValue = fraction
+                            self.parakeetStatus.stringValue = localised(
                                 "downloading · \(Int(fraction * 100))% of about 260 MB",
                                 "скачивание · \(Int(fraction * 100))% из примерно 260 МБ")
-                            localEngineCards.card("gigaam")?.report(parakeetStatus.stringValue)
+                            self.localEngineCards.card("gigaam")?.report(self.parakeetStatus.stringValue)
                         } else {
-                            parakeetBar.isIndeterminate = true
-                            parakeetBar.startAnimation(nil)
-                            parakeetStatus.stringValue = localised(
+                            self.parakeetBar.isIndeterminate = true
+                            self.parakeetBar.startAnimation(nil)
+                            self.parakeetStatus.stringValue = localised(
                                 "downloading · about 260 MB",
                                 "скачивание · около 260 МБ")
-                            localEngineCards.card("gigaam")?.report(parakeetStatus.stringValue)
+                            self.localEngineCards.card("gigaam")?.report(self.parakeetStatus.stringValue)
                         }
                     }
                 }
@@ -1278,14 +1313,18 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
                     .asset: .text(asset),
                     .reason: .text(Analytics.reason(for: error).rawValue),
                 ])
-                localDownloadErrors["gigaam"] =
-                    localised("download failed: ", "не удалось скачать: ") + "\(error)"
+                downloadError = error
             }
-            parakeetBar.stopAnimation(nil)
-            parakeetBar.isIndeterminate = false
-            parakeetBar.isHidden = true
-            gigaAMDownloadTask = nil
-            refresh()
+            guard let self else { return }
+            if let downloadError {
+                self.localDownloadErrors["gigaam"] =
+                    localised("download failed: ", "не удалось скачать: ") + "\(downloadError)"
+            }
+            self.parakeetBar.stopAnimation(nil)
+            self.parakeetBar.isIndeterminate = false
+            self.parakeetBar.isHidden = true
+            self.gigaAMDownloadTask = nil
+            self.refresh()
         }
         refresh()
     }
@@ -1298,10 +1337,12 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         parakeetBar.doubleValue = 0
         parakeetBar.isHidden = false
         parakeetStatus.isHidden = false
-        whisperDownloadTask = Task { [self, whisperModelStore] in
+        whisperDownloadTask = Task { [weak self, whisperModelStore] in
+            var downloadError: Error?
             do {
-                _ = try await whisperModelStore.download { update in
-                    Task { @MainActor [self] in
+                _ = try await whisperModelStore.download { [weak self] update in
+                    Task { @MainActor in
+                        guard let self else { return }
                         self.parakeetBar.isHidden = false
                         if let fraction = update.fraction {
                             self.parakeetBar.isIndeterminate = false
@@ -1333,8 +1374,12 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
                     .asset: .text("whisper-large-v3-turbo-q5_0"),
                     .reason: .text(Analytics.reason(for: error).rawValue),
                 ])
+                downloadError = error
+            }
+            guard let self else { return }
+            if let downloadError {
                 self.localDownloadErrors["whisper"] =
-                    localised("download failed: ", "не удалось скачать: ") + "\(error)"
+                    localised("download failed: ", "не удалось скачать: ") + "\(downloadError)"
             }
             self.parakeetBar.stopAnimation(nil)
             self.parakeetBar.isIndeterminate = false
@@ -1419,16 +1464,30 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         guard let field = notification.object as? NSTextField else { return }
         if field === cloudKey { Task { await saveCloudKey() } }
         if field === summaryKey { Task { await saveSummaryKey() } }
-        let summaryPaths: [(NSTextField, String)] = [
-            (summaryOpenAIBaseURL, "openai_base_url"),
-            (summaryOpenAIModel, "openai_model"),
-            (summaryOllamaBaseURL, "ollama_base_url"),
-            (summaryOllamaModel, "ollama_model"),
+        let summaryPaths: [(NSTextField, Config.Key)] = [
+            (summaryOpenAIBaseURL, .summaryOpenAIBaseURL),
+            (summaryOpenAIModel, .summaryOpenAIModel),
+            (summaryOllamaBaseURL, .summaryOllamaBaseURL),
+            (summaryOllamaModel, .summaryOllamaModel),
         ]
         if let key = summaryPaths.first(where: { $0.0 === field })?.1 {
             let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            Config.update(path: ["summary", key], value: value.isEmpty ? nil : value)
+            // Do not freeze untouched defaults into `config.json` on focus loss:
+            // writing default Ollama settings would mark Ollama as explicitly
+            // configured and defeat `LLMBackend.isUnchosenFallback`.
+            let defaultValue = SettingsSchema.sections
+                .flatMap(\.entries)
+                .first { $0.path == key.path }?
+                .defaultValue as? String
+            let toStore: String? = (value.isEmpty || value == defaultValue) ? nil : value
+            Config.update(path: key.path, value: toStore)
             refresh()
+            if key == .summaryOllamaBaseURL || key == .summaryOllamaModel {
+                detectToolsTask?.cancel()
+                detectToolsTask = Task { [weak self] in
+                    await self?.detectTools()
+                }
+            }
         }
     }
 
@@ -1551,10 +1610,20 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             summaryKeyStatus.stringValue = Credentials.notOursToWrite(slot)
             return
         }
+        let service: Credentials.Check.Service
+        if backend == "anthropic-api" {
+            service = .anthropic
+        } else {
+            let baseURL = Config.summary(in: config).openAIBaseURL
+            do {
+                _ = try OpenAICompatible.url(baseURL: baseURL, path: "models")
+            } catch {
+                summaryKeyStatus.stringValue = "\(error)"
+                return
+            }
+            service = .openAI(baseURL: baseURL)
+        }
         summaryKeyStatus.stringValue = Self.checkingKey
-        let service: Credentials.Check.Service = backend == "anthropic-api"
-            ? .anthropic
-            : .openAI(baseURL: Config.summary(in: config).openAIBaseURL)
         let verdict = await checkKey(Credentials.Check(service: service, key: key))
         guard verdict == .works else {
             summaryKeyStatus.stringValue = verdict.sentence(
@@ -1711,7 +1780,11 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
                     "Зарегистрировать себя может только Amanu.app, а это голая сборка."))
         }
         micRow.update(SetupPermissions.microphone())
-        calendarRow.update(calendarGrant ?? SetupPermissions.calendar())
+        let calendarState = calendarAccess
+        calendarRow.update(
+            calendarState,
+            action: calendarState == .granted
+                ? localised("Choose Calendars…", "Выбрать календари…") : nil)
 
         if toneRefused, isRecording?() != true { toneRefused = false }
         switch systemAudio {
@@ -1758,8 +1831,10 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             liveStatus.stringValue = localised(
                 "about 600 MB — downloads when switched on",
                 "около 600 МБ — скачается при включении")
+            liveStatus.textColor = .secondaryLabelColor
         } else if !Config.liveTranscriptionEnabled() {
             liveStatus.stringValue = localised("optional", "по желанию")
+            liveStatus.textColor = .secondaryLabelColor
         }
 
         recordingsPath.stringValue = Home.current.abbreviating(

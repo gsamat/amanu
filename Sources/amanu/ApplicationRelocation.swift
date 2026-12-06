@@ -79,7 +79,7 @@ enum ApplicationRelocation {
                     code: 1,
                     userInfo: [NSLocalizedDescriptionKey: localised(
                         "The installed copy could not be opened.",
-                        "Не удалось запустить установленую копию.")])
+                        "Не удалось запустить установленную копию.")])
             }
             return true
         } catch {

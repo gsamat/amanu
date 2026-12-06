@@ -41,7 +41,7 @@ enum Tooling {
     /// is also what the desktop app manages).
     private static func standardLocations(for name: String) -> [String] {
         [
-            FileManager.default.homeDirectoryForCurrentUser
+            Home.current.url
                 .appendingPathComponent(".local/bin/\(name)").path,
             "/opt/homebrew/bin/\(name)",
             "/usr/local/bin/\(name)",
@@ -173,7 +173,7 @@ enum Tooling {
         guard FileManager.default.isExecutableFile(atPath: shell) else { return nil }
 
         guard let output = run(
-            shell, ["-lic", "command -v \(name)"], timeout: 8
+            shell, ["-lic", "command -v \"$1\"", "_", name], timeout: 8
         ) else { return nil }
 
         // `command -v` prints a path, but a login shell prints whatever else

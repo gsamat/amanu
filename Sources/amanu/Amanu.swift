@@ -14,6 +14,11 @@ struct Amanu: ParsableCommand {
         ],
         defaultSubcommand: Run.self
     )
+
+    static func main() {
+        let args = Runtime.meaningfulArguments(Array(CommandLine.arguments.dropFirst()))
+        main(args)
+    }
 }
 
 struct Run: ParsableCommand {
@@ -195,8 +200,9 @@ struct Run: ParsableCommand {
         ))
         app.run()
         // Retained until the run loop exits: NSApp's delegate reference is
-        // weak, and a deallocated one silently stops handling Dock clicks.
-        withExtendedLifetime(delegate) {}
+        // weak, and the signal sources are local constants that release
+        // optimization could otherwise release while `SIG_IGN` remains active.
+        withExtendedLifetime((delegate, sigint, sigterm, sigusr1)) {}
     }
 }
 
@@ -232,6 +238,7 @@ final class AppController {
     private lazy var settings: SettingsWindow = {
         let window = SettingsWindow()
         window.isRecording = { [weak self] in self?.isRecording == true }
+        window.onCalendarGranted = { [weak self] in self?.calendar?.markAuthorized() }
         return window
     }()
     /// Built on first use, like the others, and for a stronger reason: most
@@ -240,6 +247,7 @@ final class AppController {
     private lazy var setupWindow: SetupWindow = {
         let setup = SetupWindow()
         setup.isRecording = { [weak self] in self?.isRecording == true }
+        setup.onCalendarGranted = { [weak self] in self?.calendar?.markAuthorized() }
         setup.onFinished = { [weak self] in
             self?.startAutomaticFeatures(requestCalendarAccess: false)
             self?.offerSetup()
@@ -335,7 +343,7 @@ final class AppController {
             waitForQueue: { [transcription] in await transcription.waitUntilIdle() },
             sweep: { [weak self] in
                 guard let self else { return }
-                await PostProcessor.sweep(root: root)
+                await PostProcessor.sweep(root: self.root)
                 sessionsChanged()
             })
 
@@ -590,12 +598,12 @@ final class AppController {
 
     private func showImport(_ update: MediaImportCoordinator.Update) {
         window.updateImport(update)
-        recordings.updateImport(update)
+        if recordingsBuilt { recordings.updateImport(update) }
     }
 
     private func finishImport(_ result: MediaImportCoordinator.Result) {
         window.finishImport(result)
-        recordings.finishImport(result)
+        if recordingsBuilt { recordings.finishImport(result) }
     }
 
     /// Stop any live session cleanly (finalizing files) and exit.
@@ -1044,7 +1052,7 @@ final class AppController {
     /// isolated because `amanu doctor` prints the same number from a command
     /// that never touches AppKit, and one shape for it is the point.
     nonisolated static func format(_ interval: TimeInterval) -> String {
-        let total = Int(interval)
+        let total = max(0, Int(interval))
         let h = total / 3600, m = (total % 3600) / 60, s = total % 60
         return h > 0
             ? String(format: "%d:%02d:%02d", h, m, s)

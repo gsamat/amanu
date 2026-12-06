@@ -477,8 +477,31 @@ enum DoctorReport {
         let configured = Config.transcriptionEngine()
         let provider = EngineResolver.cloudProvider(configured: configured)
         if Config.cloudEngines.contains(configured) { return checkCloud(provider) }
+        if configured == "auto", cloudKey(provider) != nil { return checkCloud(provider) }
         guard Platform.supportsLocalModels else { return checkWithoutLocalModels(provider) }
-        return checkParakeet()
+        let local = Config.localEngines.contains(configured)
+            ? configured
+            : Config.transcriptionLocalEngine()
+        switch local {
+        case "whisper": return checkVerifiedLocal(
+            name: "whisper", downloaded: WhisperModelStore().bytesOnDisk > 0, sizeLabel: "~550 MB")
+        case "gigaam": return checkVerifiedLocal(
+            name: "gigaam", downloaded: GigaAMModelStore().bytesOnDisk > 0, sizeLabel: "~260 MB")
+        default: return checkParakeet()
+        }
+    }
+
+    private static func checkVerifiedLocal(
+        name: String, downloaded: Bool, sizeLabel: String
+    ) -> Check {
+        if downloaded {
+            return Check(name: "transcription", status: .ok, remediation: nil)
+        }
+        return Check(
+            name: "transcription",
+            status: .warn("\(name) model not downloaded (\(sizeLabel))"),
+            remediation: "downloads automatically on first transcription — record a short test session while online"
+        )
     }
 
     /// An Intel Mac, where anything but an explicit cloud engine would like to

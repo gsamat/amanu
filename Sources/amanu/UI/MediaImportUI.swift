@@ -138,12 +138,22 @@ final class MediaDropView: NSView {
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let accepted = !fileURLs(from: sender.draggingPasteboard).isEmpty
-        layer?.borderColor = accepted ? NSColor.controlAccentColor.cgColor : nil
+        if accepted {
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                layer?.borderColor = NSColor.controlAccentColor.cgColor
+            }
+        } else {
+            layer?.borderColor = nil
+        }
         layer?.borderWidth = accepted ? 2 : 0
         return accepted ? .copy : []
     }
 
     override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        layer?.borderWidth = 0
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
         layer?.borderWidth = 0
     }
 

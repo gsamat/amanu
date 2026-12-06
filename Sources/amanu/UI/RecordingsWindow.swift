@@ -15,14 +15,22 @@ final class RecordingsWindow: NSObject {
         let title: String
     }
 
-    static var retranscriptionEngines: [RetranscriptionEngine] { [
-        .init(id: "parakeet", title: "Parakeet"),
-        .init(id: "whisper", title: "Whisper"),
-        .init(id: "gigaam", title: "GigaAM"),
-        .init(id: "assemblyai", title: "AssemblyAI"),
-        .init(id: "openai", title: "OpenAI"),
-        .init(id: "elevenlabs", title: "ElevenLabs"),
-    ] }
+    static var retranscriptionEngines: [RetranscriptionEngine] {
+        var engines: [RetranscriptionEngine] = []
+        if Platform.supportsLocalModels {
+            engines += [
+                .init(id: "parakeet", title: "Parakeet"),
+                .init(id: "whisper", title: "Whisper"),
+                .init(id: "gigaam", title: "GigaAM"),
+            ]
+        }
+        engines += [
+            .init(id: "assemblyai", title: "AssemblyAI"),
+            .init(id: "openai", title: "OpenAI"),
+            .init(id: "elevenlabs", title: "ElevenLabs"),
+        ]
+        return engines
+    }
 
     var onImportFiles: (([URL]) -> Void)?
     var onCancelImport: (() -> Void)?
@@ -333,6 +341,7 @@ final class RecordingsWindow: NSObject {
         text.isEditable = false
         text.isSelectable = true
         text.isRichText = true
+        text.delegate = self
         text.font = .systemFont(ofSize: 13)
         text.textColor = .labelColor
         text.drawsBackground = false
@@ -530,6 +539,7 @@ final class RecordingsWindow: NSObject {
         field.widthAnchor.constraint(equalToConstant: 160).isActive = true
         field.target = self
         field.action = #selector(nameEdited(_:))
+        field.delegate = self
         field.identifier = .init("\(dir.path)\n\(sample.label)")
 
         let turns = localised("\(sample.turns) turns", "реплик: \(sample.turns)")
@@ -731,15 +741,21 @@ final class RecordingsWindow: NSObject {
     /// Confirm recognition because a cloud engine can incur a charge. Existing
     /// results survive both successful and failed attempts.
     @objc private func retranscribeClicked() {
-        confirmRetranscription(engine: nil)
+        confirmRetranscription(item: selected, engine: nil)
     }
 
     @objc private func retranscribeWithEngine(_ sender: NSMenuItem) {
-        confirmRetranscription(engine: sender.representedObject as? String)
+        confirmRetranscription(item: contextMenuItem, engine: sender.representedObject as? String)
     }
 
-    private func confirmRetranscription(engine: String?) {
-        guard let item = selected, item.hasAudio else { return }
+    private var contextMenuItem: SessionInventory.Item? {
+        let row = table.clickedRow
+        if row >= 0, row < items.count { return items[row] }
+        return selected
+    }
+
+    private func confirmRetranscription(item: SessionInventory.Item?, engine: String?) {
+        guard let item, item.hasAudio else { return }
         let alert = NSAlert()
         alert.messageText = localised(
             "Transcribe \(item.title ?? item.name) again?",
@@ -888,7 +904,7 @@ final class RecordingsWindow: NSObject {
         }
 
         NSWorkspace.shared.recycle([item.dir]) { [weak self] _, error in
-            MainActor.assumeIsolated {
+            Task { @MainActor [weak self] in
                 if let error {
                     let failure = NSAlert(error: error)
                     failure.runModal()
@@ -920,9 +936,32 @@ final class RecordingsWindow: NSObject {
     var onRetranscribe: ((URL) -> Void)?
 }
 
-extension RecordingsWindow: NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+extension RecordingsWindow: NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate,
+    NSTextViewDelegate, NSTextFieldDelegate {
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        let url: URL? = switch link {
+        case let value as URL: value
+        case let value as String: URL(string: value)
+        default: nil
+        }
+        guard let url, MarkdownPreview.isSafeLink(url) else { return true }
+        NSWorkspace.shared.open(url)
+        return true
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField,
+              field.identifier != nil else { return }
+        // Ignore Return-triggered end editing so `nameEdited` does not run twice.
+        if let movement = notification.userInfo?["NSTextMovement"] as? Int,
+           movement == NSReturnTextMovement {
+            return
+        }
+        nameEdited(field)
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
-        let enabled = selected?.hasAudio == true && !working
+        let enabled = contextMenuItem?.hasAudio == true && !working
         for item in menu.items { item.isEnabled = enabled }
     }
 

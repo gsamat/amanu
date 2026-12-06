@@ -150,13 +150,34 @@ enum Credentials {
     /// directory is amanu's own and mode 0700, so a key pasted here can't be
     /// overwritten by some other tool that keeps its secrets in the same place.
     static func writeSecret(_ value: String, to path: URL) throws {
+        let dir = path.deletingLastPathComponent()
         try FileManager.default.createDirectory(
-            at: path.deletingLastPathComponent(),
+            at: dir,
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        try Data(value.utf8).write(to: path, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        // Create the temp file directly with mode 0600 before writing bytes and
+        // atomically renaming it into place, avoiding any 0644 umask window.
+        let temp = dir.appendingPathComponent(".\(path.lastPathComponent).\(UUID().uuidString).tmp")
+        let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        let data = Data(value.utf8)
+        do {
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            try handle.write(contentsOf: data)
+            try handle.close()
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+        guard rename(temp.path, path.path) == 0 else {
+            let err = errno
+            try? FileManager.default.removeItem(at: temp)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
     }
 
     /// Why a key was not written to a file the config names: amanu writes

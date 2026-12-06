@@ -393,6 +393,10 @@ enum Config {
         flag(.calendar, in: load())
     }
 
+    static func excludedCalendarIDs() -> Set<String> {
+        Set(list(.excludedCalendarIDs, in: load()) ?? [])
+    }
+
     /// Show amanu in the Dock (and in ⌘-Tab) rather than running as a
     /// menu-bar-only accessory. On by default: the menu bar hides its status
     /// item when it runs out of room, and a recorder whose only indicator can
@@ -742,6 +746,10 @@ enum Config {
     /// only account of the settings any of them trusts anyway.
     static let didChange = Notification.Name("amanu.config.didChange")
 
+    /// Serializes read-modify-write updates to `config.json` within this
+    /// process so concurrent UI and background updates cannot clobber each other.
+    private static let updateLock = NSLock()
+
     @discardableResult
     static func update(path: [String], value: Any?) -> Bool {
         guard let first = path.first else { return false }
@@ -749,31 +757,34 @@ enum Config {
         // window, is a setting that silently does nothing.
         assert(Key(rawValue: path.joined(separator: ".")) != nil,
                "\(path.joined(separator: ".")) is not a Config.Key")
-        var json: [String: Any]
-        switch file() {
-        case .absent:
-            json = [:]
-        case .parsed(let parsed):
-            json = parsed
-        case .unreadable(let reason):
-            // Writing now would mean writing the defaults plus this one key
-            // over everything the person has in there. The file is theirs to
-            // fix; until then nothing changes it.
-            FileHandle.standardError.write(Data(
-                ("not changing \(Self.path.path): it can't be read (\(reason)), and "
-                    + "writing it now would replace everything in it\n").utf8
-            ))
-            return false
-        }
+        let result: WriteResult = updateLock.withLock {
+            var json: [String: Any]
+            switch file() {
+            case .absent:
+                json = [:]
+            case .parsed(let parsed):
+                json = parsed
+            case .unreadable(let reason):
+                // Writing now would mean writing the defaults plus this one key
+                // over everything the person has in there. The file is theirs to
+                // fix; until then nothing changes it.
+                FileHandle.standardError.write(Data(
+                    ("not changing \(Self.path.path): it can't be read (\(reason)), and "
+                        + "writing it now would replace everything in it\n").utf8
+                ))
+                return .failed
+            }
 
-        if path.count == 1 {
-            if let value { json[first] = value } else { json.removeValue(forKey: first) }
-        } else {
-            var nested = json[first] as? [String: Any] ?? [:]
-            nested = updated(nested, path: Array(path.dropFirst()), value: value)
-            if nested.isEmpty { json.removeValue(forKey: first) } else { json[first] = nested }
+            if path.count == 1 {
+                if let value { json[first] = value } else { json.removeValue(forKey: first) }
+            } else {
+                var nested = json[first] as? [String: Any] ?? [:]
+                nested = updated(nested, path: Array(path.dropFirst()), value: value)
+                if nested.isEmpty { json.removeValue(forKey: first) } else { json[first] = nested }
+            }
+            return write(json)
         }
-        switch write(json) {
+        switch result {
         case .failed: return false
         case .unchanged: return true
         case .written:
@@ -823,10 +834,31 @@ enum Config {
         // produce identical bytes rather than a diff in key order.
         if let current = try? Data(contentsOf: path), current == data { return .unchanged }
         do {
+            let dir = path.deletingLastPathComponent()
             try FileManager.default.createDirectory(
-                at: path.deletingLastPathComponent(), withIntermediateDirectories: true
+                at: dir, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
             )
-            try data.write(to: path, options: .atomic)
+            // Write via a 0600 temp file and atomic rename because `config.json`
+            // may hold inline API keys.
+            let temp = dir.appendingPathComponent(".config.\(UUID().uuidString).tmp")
+            let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
+            guard fd >= 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            do {
+                let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                try handle.write(contentsOf: data)
+                try handle.close()
+            } catch {
+                try? FileManager.default.removeItem(at: temp)
+                throw error
+            }
+            guard rename(temp.path, path.path) == 0 else {
+                let err = errno
+                try? FileManager.default.removeItem(at: temp)
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+            }
             return .written
         } catch {
             FileHandle.standardError.write(Data(

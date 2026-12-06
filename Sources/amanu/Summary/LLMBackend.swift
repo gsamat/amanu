@@ -268,9 +268,11 @@ struct LLMBackend: Sendable {
     static func codexMCPServers() -> [String]? {
         let home = Home.current.variable("CODEX_HOME").map { Home.current.expanding($0) }
             ?? Home.current.url.appendingPathComponent(".codex", isDirectory: true)
-        guard let text = try? String(
-            contentsOf: home.appendingPathComponent("config.toml"), encoding: .utf8)
-        else { return [] }
+        let configFile = home.appendingPathComponent("config.toml")
+        guard FileManager.default.fileExists(atPath: configFile.path) else { return [] }
+        // If a config file exists but cannot be read or decoded, fail closed
+        // (`nil` → `--ignore-user-config`) rather than assuming it has no MCPs.
+        guard let text = try? String(contentsOf: configFile, encoding: .utf8) else { return nil }
         return mcpServerNames(inTOML: text)
     }
 
@@ -278,9 +280,11 @@ struct LLMBackend: Sendable {
     /// shapes TOML allows: `[mcp_servers.name]` (or a subtable of it), a key
     /// under `[mcp_servers]`, and a dotted key at the top level.
     ///
-    /// Not a TOML parser, and it errs one way: a file that mentions
-    /// `mcp_servers` and yields no name here answers nil, which makes codex
-    /// skip the file rather than keep a server this could not see.
+    /// Not a full TOML parser, and it fails closed: any non-comment line that
+    /// mentions `mcp_servers` in a form this reader cannot account for —
+    /// including inline tables, quoted `["mcp_servers".name]`, or profile-scoped
+    /// `[profiles.*.mcp_servers.*]` — returns nil so codex skips the user config
+    /// rather than leaving an unrecognized MCP server enabled.
     static func mcpServerNames(inTOML text: String) -> [String]? {
         let name = #"\s*("([^"]*)"|'([^']*)'|([A-Za-z0-9_-]+))"#
         let header = try! NSRegularExpression(pattern: #"^\s*\[\s*mcp_servers\s*\."# + name)
@@ -298,29 +302,77 @@ struct LLMBackend: Sendable {
             return nil
         }
 
+        func stripComment(_ line: String) -> String {
+            var quote: Character?
+            var escaped = false
+            var out = ""
+            for ch in line {
+                if let active = quote {
+                    out.append(ch)
+                    if active == "\"" && escaped {
+                        escaped = false
+                    } else if active == "\"" && ch == "\\" {
+                        escaped = true
+                    } else if ch == active {
+                        quote = nil
+                    }
+                } else {
+                    if ch == "#" { break }
+                    if ch == "\"" || ch == "'" { quote = ch }
+                    out.append(ch)
+                }
+            }
+            return out
+        }
+
         var names: [String] = []
         var section: String?
+        var inMultilineString = false
         for raw in text.split(whereSeparator: \.isNewline) {
-            let line = String(raw)
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("#") { continue }
-            if trimmed.hasPrefix("[") {
-                section = trimmed
-                if let found = capture(header, in: line) { names.append(found) }
+            let rawLine = String(raw)
+            // Track basic multiline string fences (`"""` / `'''`) so lines
+            // inside strings are never mistaken for TOML headers.
+            let fenceCount = rawLine.components(separatedBy: "\"\"\"").count - 1
+                + rawLine.components(separatedBy: "'''").count - 1
+            if inMultilineString {
+                if fenceCount % 2 == 1 { inMultilineString = false }
                 continue
             }
-            if section == nil, let found = capture(dotted, in: line) {
+            let code = stripComment(rawLine)
+            let trimmed = code.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+            if fenceCount % 2 == 1 { inMultilineString = true }
+
+            if trimmed.hasPrefix("[") {
+                section = trimmed
+                let compact = trimmed.filter { !$0.isWhitespace }
+                if compact == "[mcp_servers]" { continue }
+                if let found = capture(header, in: code) {
+                    names.append(found)
+                    continue
+                }
+                if trimmed.contains("mcp_servers") { return nil }
+                continue
+            }
+            if section == nil, let found = capture(dotted, in: code) {
                 names.append(found)
-            } else if let section,
-                      section.replacingOccurrences(of: " ", with: "") == "[mcp_servers]",
-                      let found = capture(key, in: line) {
-                names.append(found)
+                continue
+            }
+            if let section,
+               section.filter({ !$0.isWhitespace }) == "[mcp_servers]" {
+                if let found = capture(key, in: code) {
+                    names.append(found)
+                    continue
+                }
+                return nil
+            }
+            if code.contains("mcp_servers")
+                && (section == nil || code.contains("{") || code.contains("mcp_servers.")) {
+                return nil
             }
         }
         var seen = Set<String>()
-        names = names.filter { seen.insert($0).inserted }
-        if names.isEmpty, text.contains("mcp_servers") { return nil }
-        return names
+        return names.filter { seen.insert($0).inserted }
     }
 
     private static func isBareTOMLKey(_ name: String) -> Bool {

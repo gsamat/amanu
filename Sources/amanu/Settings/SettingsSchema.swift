@@ -449,6 +449,13 @@ enum SettingsSchema {
                       "Называет встречу по событию и запоминает участников. Это не то же самое, что "
                           + "начинать запись по событию."),
                   .toggle, default: true, needsRestart: true),
+            Entry(Config.Key.excludedCalendarIDs.path,
+                  localised("Excluded calendars", "Исключённые календари"),
+                  localised(
+                      "Calendars skipped when matching meetings or starting recordings from events.",
+                      "Календари, события которых пропускаются при подборе встреч и запуске записи."),
+                  .list, describedAs: localised("Use all calendars", "Использовать все календари"),
+                  askedInSetup: true),
             Entry(["speaker_names", "enabled"],
                   localised("Put names to speakers", "Подставлять имена говорящих"),
                   localised(
@@ -692,12 +699,14 @@ enum SettingsSchema {
         case (.text(let raw), .number):
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty { return .clear }
-            guard let number = Int(text) else { return .invalid }
+            guard let number = Int(text), number > 0 else { return .invalid }
             return entry.defaultValue as? Int == number ? .clear : .set(number)
 
         case (.text(let raw), .text), (.text(let raw), .multilineText):
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty || entry.defaultValue as? String == text { return .clear }
+            if text.isEmpty || (entry.hasValueDefault && entry.defaultValue as? String == text) {
+                return .clear
+            }
             return .set(text)
 
         case (.text(let raw), .list):

@@ -248,6 +248,14 @@ struct MediaNormalizer: MediaNormalizing, Sendable {
         writer.startSession(atSourceTime: .zero)
         progress(0)
 
+        var completed = false
+        defer {
+            if !completed {
+                reader.cancelReading()
+                writer.cancelWriting()
+            }
+        }
+
         while reader.status == .reading {
             try Task.checkCancellation()
             guard input.isReadyForMoreMediaData else {
@@ -273,6 +281,7 @@ struct MediaNormalizer: MediaNormalizing, Sendable {
         guard writer.status == .completed else {
             throw NormalizationError.unwritable(destination, writer.error)
         }
+        completed = true
         progress(1)
     }
 }

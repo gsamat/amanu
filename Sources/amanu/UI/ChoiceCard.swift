@@ -175,7 +175,7 @@ final class ChoiceCard: NSView, LayerTinted {
     /// every card that isn't at the origin of its row — which is how a row of
     /// three cards ends up with only the leftmost one responding to a click.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !isHidden, frame.contains(point) else { return nil }
+        guard isEnabled, !isHidden, frame.contains(point) else { return nil }
         guard let hit = super.hitTest(point) else { return self }
         if hit === self || containsInteractiveControl(hit) { return hit }
         return self

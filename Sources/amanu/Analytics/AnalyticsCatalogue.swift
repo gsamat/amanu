@@ -103,6 +103,12 @@ enum AnalyticsCatalogue {
             "backend": backends, "summary_backend": backends, "speaker_names_backend": backends,
             "transcription_cloud_provider": ["assemblyai", "openai", "elevenlabs"],
             "trigger": ["manual", "mic-activity", "calendar"],
+            "model": [
+                "parakeet-v3", "parakeet-v2", "gpt-4o-transcribe-diarize", "universal",
+                "scribe_v2", "whisper-large-v3-turbo", "gigaam-v3",
+                "default", "claude-opus-5", "gpt-5", "qwen3:8b",
+                "custom", "custom-local", "unknown",
+            ],
         ]
         for (key, choices) in allowed where result[key] != nil {
             if let value = result[key] as? String, choices.contains(value) { continue }
@@ -159,9 +165,12 @@ enum AnalyticsCatalogue {
         switch backend {
         case "claude-cli":
             return "default"
+        case "codex-cli":
+            guard let model else { return "default" }
+            return model == "gpt-5" ? "gpt-5" : "custom"
         case "anthropic-api":
             return model == "claude-opus-5" ? "claude-opus-5" : "custom"
-        case "codex-cli", "openai-api":
+        case "openai-api":
             return model == "gpt-5" ? "gpt-5" : "custom"
         case "ollama":
             return model == "qwen3:8b" ? "qwen3:8b" : "custom-local"
