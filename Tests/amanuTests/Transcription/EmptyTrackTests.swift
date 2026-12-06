@@ -85,6 +85,34 @@ struct EmptyTrackTests {
         #expect(engine.counts.heard.isEmpty)
     }
 
+    @Test("Parakeet rejects a track with more frames than the converter can address")
+    func oversizedParakeetTrack() async throws {
+        let recordings = try TestRecordings()
+        defer { recordings.remove() }
+        let dir = try recordings.session("2026-09-28-a")
+        let url = dir.appendingPathComponent("system.caf")
+        let frameCount: AVAudioFramePosition = 4_294_967_296
+        // CAF header for 44.1 kHz stereo Int16. The audio area is sparse.
+        let header = try #require(Data(base64Encoded: "Y2FmZgABAABkZXNjAAAAAAAAACBA5YiAAAAAAGxwY20AAAACAAAABAAAAAEAAAACAAAAEGRhdGEAAAAEAAAABAAAAAA="))
+        try header.write(to: url)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(header.count) + UInt64(frameCount) * 4)
+        try handle.close()
+        #expect(try AVAudioFile(forReading: url).length == frameCount)
+
+        do {
+            _ = try await ParakeetEngine().transcribe(url)
+            Issue.record("Expected an oversized audio error")
+        } catch {
+            #expect((error as? TranscriptionFailure)?.isPermanent == true)
+            #expect(String(describing: error).contains("4294967296"))
+            #expect(TranscriptionFailurePolicy.record(error, for: dir, engine: nil) == .retired)
+            #expect(TranscriptionFailurePolicy.hasGivenUp(on: dir))
+            #expect(TranscriptionCoordinator.pendingSessions(in: recordings.root).isEmpty)
+            #expect(FileManager.default.fileExists(atPath: url.path))
+        }
+    }
+
     @Test("Unreadable audio is permanent in every local engine")
     func unreadableIsPermanentEverywhere() {
         let url = URL(fileURLWithPath: "/tmp/broken.caf")

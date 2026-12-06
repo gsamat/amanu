@@ -138,6 +138,10 @@ enum TranscriptionFailurePolicy {
                     " — звук сохранён, подробности в transcribe.log"),
                 opening: dir
             )
+            // Leave oversized source files available for splitting or another
+            // engine without blocking the queue to re-encode hours of audio.
+            if error is ParakeetEngine.OversizedAudio { return .retired }
+
             // Under the session's claim, as every other compression is. The
             // transcription that failed has let go of it by the time its
             // failure is recorded, and in the minutes of encoding the
