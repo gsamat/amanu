@@ -44,7 +44,12 @@ final class LiveAudioBufferRelay: @unchecked Sendable {
         ) else { return nil }
         copy.frameLength = source.frameLength
 
-        let input = UnsafeMutableAudioBufferListPointer(source.mutableAudioBufferList)
+        // `audioBufferList` reports `mDataByteSize` for `frameLength`, whereas
+        // `mutableAudioBufferList` reports it for `frameCapacity`. Raw mic
+        // buffers are allocated with headroom above `frameLength`, so reading
+        // `mutableAudioBufferList` would reject every buffer as oversized.
+        let input = UnsafeMutableAudioBufferListPointer(
+            UnsafeMutablePointer(mutating: source.audioBufferList))
         let output = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
         guard input.count == output.count else { return nil }
 

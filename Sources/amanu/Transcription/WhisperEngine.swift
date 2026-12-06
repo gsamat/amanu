@@ -174,6 +174,10 @@ final class WhisperPCMReader {
                 pcmFormat: file.processingFormat,
                 frameCapacity: AVAudioFrameCount(32_768))
         else { throw WhisperEngine.EngineError.unreadableAudio(audio, nil) }
+        if file.processingFormat.channelCount > 1 {
+            // Mix stereo system tracks instead of taking only the left channel.
+            converter.downmix = true
+        }
         outputFormat = format
         self.converter = converter
         inputBuffer = buffer
@@ -203,6 +207,10 @@ final class WhisperPCMReader {
                 let frames = min(requested, inputBuffer.frameCapacity)
                 try file.read(into: inputBuffer, frameCount: frames)
                 if inputBuffer.frameLength == 0 {
+                    // `framePosition < file.length` was already checked above, so
+                    // zero frames here means a truncated or corrupt file rather
+                    // than a clean EOF.
+                    readError = CocoaError(.fileReadCorruptFile)
                     state.pointee = .endOfStream
                     return nil
                 }

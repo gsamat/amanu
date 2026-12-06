@@ -57,15 +57,24 @@ enum AudioSlicer {
     /// margin below covers the variation that is left: a piece that comes back
     /// slightly over the limit costs the whole transcription, and a piece 15%
     /// shorter than it had to be costs nothing at all.
+    /// Bitrate per channel for AAC slicing, matching `TrackCompressor` so low-
+    /// rate mono tracks (such as 16 kHz echo-cancelled audio) are accepted by
+    /// Apple's AAC encoder.
+    static func bitRate(sampleRate: Double, channels: UInt32) -> Int {
+        (sampleRate < 32_000 ? 32_000 : 64_000) * Int(max(1, channels))
+    }
+
     static func sliceLength(
         bytes: Int64,
         duration: TimeInterval,
         limit: Int64,
-        margin: Double = 0.85
+        margin: Double = 0.85,
+        minimumBytesPerSecond: Double = 0
     ) -> TimeInterval? {
         guard bytes > limit, duration > 0, bytes > 0 else { return nil }
         let allowed = Double(limit) * margin
-        let seconds = duration * allowed / Double(bytes)
+        let bytesPerSecond = max(Double(bytes) / duration, minimumBytesPerSecond)
+        let seconds = allowed / bytesPerSecond
         // Never below a minute: a limit that small means the numbers are wrong,
         // and hundreds of tiny uploads is not a better failure than one refusal.
         return max(60, seconds)
@@ -118,10 +127,9 @@ enum AudioSlicer {
                         AVFormatIDKey: kAudioFormatMPEG4AAC,
                         AVSampleRateKey: rate,
                         AVNumberOfChannelsKey: format.channelCount,
-                        // The same 64k mono the mix itself is written at:
-                        // re-encoding at a lower rate would shrink the upload
-                        // and cost accuracy on exactly the audio that needs it.
-                        AVEncoderBitRateKey: 64_000,
+                        // Match TrackCompressor's per-channel AAC bitrate rule so
+                        // 16 kHz echo-cancelled tracks encode cleanly.
+                        AVEncoderBitRateKey: bitRate(sampleRate: rate, channels: format.channelCount),
                     ],
                     commonFormat: format.commonFormat,
                     interleaved: format.isInterleaved)

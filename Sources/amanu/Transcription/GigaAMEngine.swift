@@ -184,6 +184,14 @@ private final class GigaAMCPPRuntime: GigaAMRuntime, @unchecked Sendable {
         }
     }
 
+    deinit {
+        lock.withLock {
+            if let session {
+                transcribe_session_free(session)
+            }
+        }
+    }
+
     private static func message(_ status: transcribe_status) -> String {
         String(cString: transcribe_status_string(Int32(status.rawValue)))
     }

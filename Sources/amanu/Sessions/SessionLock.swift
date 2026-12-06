@@ -28,7 +28,7 @@ enum SessionLock {
     @TaskLocal private static var held: Set<String> = []
 
     static func withLock<T>(_ dir: URL, _ body: () throws -> T) rethrows -> T {
-        let key = dir.standardizedFileURL.path
+        let key = dir.standardizedFileURL.resolvingSymlinksInPath().path
         if held.contains(key) { return try body() }
 
         let descriptor = open(dir.path, O_RDONLY)

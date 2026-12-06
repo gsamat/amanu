@@ -53,12 +53,13 @@ enum AudioLevel {
         let frames = Int(buffer.frameLength)
         guard frames > 0 else { return 0 }
         let channels = Int(buffer.format.channelCount)
+        let stride = max(1, buffer.stride)
 
         if let data = buffer.floatChannelData {
             var peak: Float = 0
             for channel in 0..<channels {
                 let samples = data[channel]
-                for i in 0..<frames { peak = max(peak, abs(samples[i])) }
+                for i in 0..<frames { peak = max(peak, abs(samples[i * stride])) }
             }
             return peak
         }
@@ -69,7 +70,7 @@ enum AudioLevel {
             var peak: UInt16 = 0
             for channel in 0..<channels {
                 let samples = data[channel]
-                for i in 0..<frames { peak = max(peak, samples[i].magnitude) }
+                for i in 0..<frames { peak = max(peak, samples[i * stride].magnitude) }
             }
             return min(1, Float(peak) / Float(Int16.max))
         }
@@ -86,18 +87,22 @@ enum AudioLevel {
         ) else { return nil }
         silent.frameLength = buffer.frameLength
 
-        let frames = Int(buffer.frameLength)
-        let channels = Int(buffer.format.channelCount)
-        if let data = silent.floatChannelData {
-            for channel in 0..<channels { data[channel].update(repeating: 0, count: frames) }
-        } else if let data = silent.int16ChannelData {
-            for channel in 0..<channels { data[channel].update(repeating: 0, count: frames) }
-        } else if let data = silent.int32ChannelData {
-            for channel in 0..<channels { data[channel].update(repeating: 0, count: frames) }
-        } else {
+        guard silent.floatChannelData != nil
+                || silent.int16ChannelData != nil
+                || silent.int32ChannelData != nil
+        else {
             // Unknown sample format: writing a buffer of uninitialized memory
             // would be worse than writing nothing at all.
             return nil
+        }
+        // Zero every underlying audio buffer directly rather than walking
+        // `floatChannelData[channel]` with stride 1: for interleaved stereo
+        // formats, channel pointers share one buffer with stride = channels,
+        // so a stride-1 loop leaves the second half of the buffer uninitialized.
+        let buffers = UnsafeMutableAudioBufferListPointer(silent.mutableAudioBufferList)
+        for audioBuffer in buffers {
+            guard let data = audioBuffer.mData else { return nil }
+            memset(data, 0, Int(audioBuffer.mDataByteSize))
         }
         return silent
     }

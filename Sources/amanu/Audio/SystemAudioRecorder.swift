@@ -325,6 +325,10 @@ final class SystemAudioRecorder {
             AudioDeviceDestroyIOProcID(aggregateID, procID)
         }
         procID = nil
+        // Drain any IOProc block already running on `queue` before releasing
+        // the aggregate device and closing `file`, so post-stop readers never
+        // race a final write.
+        queue.sync {}
         if aggregateID != kAudioObjectUnknown {
             AudioHardwareDestroyAggregateDevice(aggregateID)
             aggregateID = AudioObjectID(kAudioObjectUnknown)

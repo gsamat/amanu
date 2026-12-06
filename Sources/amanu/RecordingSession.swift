@@ -772,7 +772,7 @@ final class RecordingSession {
         // the wrong process delivers zeroed buffers for as long as you like.
         // If you have been talking and nothing has come back for five minutes,
         // say so — once — rather than letting an hour go by.
-        guard !farEndWarningShown else { return }
+        guard !farEndWarningShown, !isPaused else { return }
         guard Self.shouldWarnAboutFarEndSilence(
             scope: system.scope,
             recordingStartedAt: startedAt,

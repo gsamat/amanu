@@ -61,12 +61,18 @@ actor LiveTranscriptionCoordinator {
     /// by the consumer that fed it. Both run outside this actor, and a hop
     /// through it would arrive after the audio it belongs to had been counted.
     private var decodedSomething: [Source: OSAllocatedUnfairLock<Bool>] = [:]
+    /// Bumped after each `manager.finish()` completes so callbacks captured
+    /// before the commit keep trimming against `partials.closed`, while fresh
+    /// callbacks from the reset engine clear the closed prefix.
+    private var commitGeneration: [Source: OSAllocatedUnfairLock<Int>] = [:]
+    private var appliedGeneration: [Source: Int] = [:]
 
     private var loadTask: Task<Void, Never>?
     private var consumerTasks: [Task<Void, Never>] = []
     private var continuations: [AsyncStream<AudioPacket>.Continuation] = []
     private var managers: [Source: StreamingNemotronMultilingualAsrManager] = [:]
     private var sharedModels: SharedNemotronMultilingualModels?
+    private var sharedModelsVariant: URL?
 
     init(modelStore: LiveTranscriptionModelStore = .init()) {
         self.modelStore = modelStore
@@ -128,8 +134,10 @@ actor LiveTranscriptionCoordinator {
         // go before the canonical Parakeet job is allowed to start.
         let detached = detachPipeline()
         await detached.load?.value
+        for task in detached.consumers { await task.value }
         for manager in detached.managers { await manager.cleanup() }
         sharedModels = nil
+        sharedModelsVariant = nil
     }
 
     /// Builds the queues and their sinks but does not hand the sinks over.
@@ -152,6 +160,11 @@ actor LiveTranscriptionCoordinator {
             .mic: .init(initialState: false),
             .system: .init(initialState: false),
         ]
+        commitGeneration = [
+            .mic: .init(initialState: 0),
+            .system: .init(initialState: 0),
+        ]
+        appliedGeneration = [.mic: 0, .system: 0]
 
         let micPair = AsyncStream<AudioPacket>.makeStream(
             bufferingPolicy: .bufferingOldest(48))
@@ -198,15 +211,17 @@ actor LiveTranscriptionCoordinator {
         epoch: Int
     ) async {
         do {
+            let variant = modelStore.variantDirectory(language: language)
             let shared: SharedNemotronMultilingualModels
-            if let sharedModels {
+            if let sharedModels, sharedModelsVariant == variant {
                 shared = sharedModels
             } else {
                 shared = try await StreamingNemotronMultilingualAsrManager.preloadShared(
-                    from: modelStore.variantDirectory(language: language))
+                    from: variant)
             }
             guard transcript.epoch == epoch, transcript.isEnabled else { return }
             sharedModels = shared
+            sharedModelsVariant = variant
 
             let micManager = StreamingNemotronMultilingualAsrManager()
             let systemManager = StreamingNemotronMultilingualAsrManager()
@@ -250,9 +265,11 @@ actor LiveTranscriptionCoordinator {
         epoch: Int
     ) async {
         let pulse = decodedSomething[source]
+        let generation = commitGeneration[source]
         await manager.setPartialCallback { [weak self] text in
             pulse?.withLock { $0 = true }
-            Task { await self?.received(text, from: source, epoch: epoch) }
+            let gen = generation?.withLock { $0 } ?? 0
+            Task { await self?.received(text, from: source, epoch: epoch, generation: gen) }
         }
     }
 
@@ -285,8 +302,14 @@ actor LiveTranscriptionCoordinator {
         }
     }
 
-    private func received(_ text: String, from source: Source, epoch: Int) {
+    private func received(
+        _ text: String, from source: Source, epoch: Int, generation: Int
+    ) {
         guard transcript.epoch == epoch else { return }
+        if generation > (appliedGeneration[source] ?? 0) {
+            appliedGeneration[source] = generation
+            partials.finishCommit(source.speaker)
+        }
         guard let text = partials.text(from: text, for: source.speaker) else { return }
         let milliseconds = Int(Date().timeIntervalSince(startedAt) * 1000)
         transcript.applyPartial(
@@ -328,7 +351,9 @@ actor LiveTranscriptionCoordinator {
         guard transcript.endSegment(speaker: source.speaker, epoch: epoch) else { return }
         partials.close(source.speaker)
         publish()
-        _ = try? await managers[source]?.finish()
+        if (try? await managers[source]?.finish()) != nil {
+            commitGeneration[source]?.withLock { $0 += 1 }
+        }
     }
 
     /// A dropped buffer here and there is what a bounded queue is for. Live
@@ -365,28 +390,36 @@ actor LiveTranscriptionCoordinator {
         pendingSinks = nil
         attach?(nil)
         let detached = detachPipeline()
+        let oldConsumers = detached.consumers
         let oldManagers = detached.managers
         if !oldManagers.isEmpty {
             Task {
+                for task in oldConsumers { await task.value }
                 for manager in oldManagers { await manager.cleanup() }
             }
         }
-        if releaseSharedModels { sharedModels = nil }
+        if releaseSharedModels {
+            sharedModels = nil
+            sharedModelsVariant = nil
+        }
     }
 
     private func detachPipeline() -> (
-        load: Task<Void, Never>?, managers: [StreamingNemotronMultilingualAsrManager]
+        load: Task<Void, Never>?,
+        consumers: [Task<Void, Never>],
+        managers: [StreamingNemotronMultilingualAsrManager]
     ) {
         let oldLoad = loadTask
         oldLoad?.cancel()
         loadTask = nil
         continuations.forEach { $0.finish() }
         continuations.removeAll(keepingCapacity: false)
+        let oldConsumers = consumerTasks
         consumerTasks.forEach { $0.cancel() }
         consumerTasks.removeAll(keepingCapacity: false)
         let oldManagers = Array(managers.values)
         managers.removeAll(keepingCapacity: false)
-        return (oldLoad, oldManagers)
+        return (oldLoad, oldConsumers, oldManagers)
     }
 
     private func publish() {

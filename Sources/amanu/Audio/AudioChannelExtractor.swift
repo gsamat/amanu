@@ -40,6 +40,10 @@ enum AudioChannelExtractor {
         else { throw ExtractionError.unsupportedFormat }
 
         try? FileManager.default.removeItem(at: destination)
+        // Apple's AAC encoder rejects 64 kbps for 16 kHz mono (code 560226676),
+        // which echo-cancelled tracks hit. Match TrackCompressor's per-channel
+        // bitrate rule so low-rate tracks extract cleanly.
+        let bitRate = inputFormat.sampleRate < 32_000 ? 32_000 : 64_000
         func writeExtracted() throws {
             let output = try AVAudioFile(
                 forWriting: destination,
@@ -47,7 +51,7 @@ enum AudioChannelExtractor {
                     AVFormatIDKey: kAudioFormatMPEG4AAC,
                     AVSampleRateKey: inputFormat.sampleRate,
                     AVNumberOfChannelsKey: 1,
-                    AVEncoderBitRateKey: 64_000,
+                    AVEncoderBitRateKey: bitRate,
                 ],
                 commonFormat: .pcmFormatFloat32,
                 interleaved: false)

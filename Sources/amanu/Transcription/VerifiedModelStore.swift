@@ -214,10 +214,11 @@ final class SharedDownloads: @unchecked Sendable {
     ) -> SharedDownload {
         lock.lock()
         defer { lock.unlock() }
-        if let existing = running[key], !existing.isAbandoned { return existing }
+        if let existing = running[key], existing.reserveWaiter() { return existing }
         let download = SharedDownload(work: start) { [weak self] finished in
             self?.forget(key, finished)
         }
+        _ = download.reserveWaiter()
         running[key] = download
         return download
     }
@@ -238,6 +239,10 @@ final class SharedDownload: @unchecked Sendable {
 
     private let lock = NSLock()
     private var waiters: [UUID: Waiter] = [:]
+    /// Callers that received this download from `SharedDownloads.download` and
+    /// have not yet entered `wait(progress:)`, so another caller cancelling
+    /// during that gap cannot abandon an active download under them.
+    private var pendingWaiters = 0
     private var result: Result<URL, Error>?
     private var abandoned = false
     private var task: Task<Void, Never>?
@@ -260,17 +265,30 @@ final class SharedDownload: @unchecked Sendable {
 
     var isAbandoned: Bool { lock.withLock { abandoned } }
 
+    fileprivate func reserveWaiter() -> Bool {
+        lock.withLock {
+            guard !abandoned else { return false }
+            pendingWaiters += 1
+            return true
+        }
+    }
+
     func wait(progress: @escaping VerifiedModelStore.ProgressHandler) async throws -> URL {
         let id = UUID()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 lock.lock()
+                if pendingWaiters > 0 { pendingWaiters -= 1 }
                 if let result {
                     lock.unlock()
                     continuation.resume(with: result)
                 } else if Task.isCancelled {
+                    let nobodyLeft = waiters.isEmpty && pendingWaiters == 0
+                    if nobodyLeft { abandoned = true }
+                    let task = nobodyLeft ? self.task : nil
                     lock.unlock()
                     continuation.resume(throwing: CancellationError())
+                    task?.cancel()
                 } else {
                     waiters[id] = Waiter(continuation: continuation, progress: progress)
                     lock.unlock()
@@ -285,7 +303,7 @@ final class SharedDownload: @unchecked Sendable {
     private func leave(_ id: UUID) {
         lock.lock()
         let waiter = waiters.removeValue(forKey: id)
-        let nobodyLeft = waiters.isEmpty && result == nil
+        let nobodyLeft = waiters.isEmpty && pendingWaiters == 0 && result == nil
         if nobodyLeft { abandoned = true }
         let task = nobodyLeft ? self.task : nil
         lock.unlock()

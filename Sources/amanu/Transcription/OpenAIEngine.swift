@@ -135,8 +135,19 @@ actor OpenAITranscriptionEngine: TranscriptionEngine {
         guard let bytes = attributes?[.size] as? Int64, bytes > requestLimit else {
             return whole
         }
+        let minBytesPerSecond: Double
+        if let file = try? AVAudioFile(forReading: audio) {
+            let format = file.processingFormat
+            minBytesPerSecond = Double(AudioSlicer.bitRate(
+                sampleRate: format.sampleRate, channels: format.channelCount)) / 8
+        } else {
+            minBytesPerSecond = 0
+        }
         guard let length = AudioSlicer.sliceLength(
-            bytes: bytes, duration: Self.duration(of: audio), limit: requestLimit
+            bytes: bytes,
+            duration: Self.duration(of: audio),
+            limit: requestLimit,
+            minimumBytesPerSecond: minBytesPerSecond
         ) else { return whole }
         return try await AudioSlicer.slice(audio, every: length, into: Self.sliceDirectory(audio))
     }

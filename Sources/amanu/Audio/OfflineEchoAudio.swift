@@ -5,7 +5,9 @@ import Foundation
 enum OfflineEchoAudio {
     struct Source: Sendable {
         let url: URL
-        var channel: Int = 0
+        /// Specific channel to extract from a shared archive (`audio.m4a`), or
+        /// `nil` to downmix all channels of a standalone track (`system.caf`).
+        var channel: Int? = 0
         var offsetMs: Int = 0
     }
 
@@ -40,7 +42,8 @@ enum OfflineEchoAudio {
         let sources = try [microphone, system].map { source -> String in
             let attrs = try FileManager.default.attributesOfItem(atPath: source.url.path)
             let date = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-            return "\(source.url.path)|\(attrs[.size] ?? 0)|\(date)|\(source.channel)|\(source.offsetMs)"
+            let channelKey = source.channel.map(String.init) ?? "mix"
+            return "\(source.url.path)|\(attrs[.size] ?? 0)|\(date)|\(channelKey)|\(source.offsetMs)"
         }.joined(separator: "\n")
         let identity = LocalVQEAssets.processorVersion + "\n"
             + LocalVQEAssets.modelSHA256 + "\n" + sources
@@ -182,8 +185,11 @@ enum OfflineEchoAudio {
 
         init(_ source: Source) throws {
             file = try AVAudioFile(forReading: source.url)
-            guard file.length > 0, source.offsetMs >= 0, source.channel >= 0,
-                  source.channel < Int(file.processingFormat.channelCount),
+            let channelCount = Int(file.processingFormat.channelCount)
+            if let channel = source.channel {
+                guard channel >= 0, channel < channelCount else { throw ProcessingError.invalidSource }
+            }
+            guard file.length > 0, source.offsetMs >= 0,
                   let mono = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
                   let converter = AVAudioConverter(from: file.processingFormat, to: mono),
                   let staging = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096),
@@ -194,7 +200,11 @@ enum OfflineEchoAudio {
             self.converter = converter
             self.staging = staging
             self.converted = converted
-            converter.channelMap = [NSNumber(value: source.channel)]
+            if let channel = source.channel {
+                converter.channelMap = [NSNumber(value: channel)]
+            } else if channelCount > 1 {
+                converter.downmix = true
+            }
             start = Int64(source.offsetMs) * 16
             totalFrames = Int64((Double(file.length) * 16_000 / file.processingFormat.sampleRate).rounded()) + start
         }

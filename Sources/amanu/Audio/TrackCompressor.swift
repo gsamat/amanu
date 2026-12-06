@@ -21,8 +21,8 @@ enum TrackCompressor {
     /// a session with no transcript keeps its audio unconditionally, because
     /// that recording is the only copy of the meeting and a later attempt is
     /// all it has.
-    static func settle(sessionDir dir: URL) {
-        if Config.keepAudio() {
+    static func settle(sessionDir dir: URL, keepAudio: Bool = Config.keepAudio()) {
+        if keepAudio {
             compress(sessionDir: dir)
         } else {
             discard(sessionDir: dir)

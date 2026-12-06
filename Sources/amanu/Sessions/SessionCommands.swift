@@ -153,7 +153,17 @@ struct ProcessSession: ParsableCommand {
             throw ExitCode(1)
 
         case .transcribe(let clearingFirst):
-            if clearingFirst { PostProcessor.markForRetranscription(dir) }
+            if clearingFirst {
+                guard PostProcessor.markForRetranscription(dir) else {
+                    print("")
+                    if let holder = SessionClaim.holder(dir), holder.isAlive {
+                        print(SessionClaim.Busy(session: dir.lastPathComponent, holder: holder))
+                    } else {
+                        print("Couldn't mark \(dir.lastPathComponent) for re-transcription.")
+                    }
+                    throw ExitCode(1)
+                }
+            }
             print("")
             print("Transcribing from the audio — this takes a while, and prints nothing "
                 + "until it's done.")
@@ -245,5 +255,5 @@ struct ProcessSession: ParsableCommand {
 }
 
 extension String {
-    var expandingTilde: String { (self as NSString).expandingTildeInPath }
+    var expandingTilde: String { Home.current.expanding(self).path }
 }

@@ -313,6 +313,14 @@ struct CumulativePartials: Sendable {
         closed[speaker] = full
     }
 
+    /// Clears the closed prefix once the streaming engine has finished its
+    /// commit and begun a fresh accumulation, so repeating a short phrase like
+    /// "Yes" after a pause is not swallowed as a repeat of the previous block.
+    mutating func finishCommit(_ speaker: LiveTranscriptState.Speaker) {
+        closed.removeValue(forKey: speaker)
+        latest.removeValue(forKey: speaker)
+    }
+
     mutating func reset() {
         latest.removeAll(keepingCapacity: true)
         closed.removeAll(keepingCapacity: true)

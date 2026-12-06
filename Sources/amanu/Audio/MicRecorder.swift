@@ -205,6 +205,9 @@ final class MicRecorder: @unchecked Sendable {
     // main queue and handleConfigChange runs there, so these need no lock.
     private var configObserver: NSObjectProtocol?
     private var restartPending = false
+    /// Set once voice processing delivers silence and falls back to raw capture,
+    /// so later retries do not re-enable voice processing on the same route.
+    private var voiceProcessingFailed = false
     /// The route the current engine attached to, so a restart can say what
     /// changed rather than only that something did.
     private var inputDevice: String?
@@ -807,8 +810,10 @@ final class MicRecorder: @unchecked Sendable {
     /// track, 3 dB under the real one, for the 35 minutes between an AirPods
     /// route change and the end of the call.
     private func restartCapture() {
-        restartPending = false
-        guard isRecording else { return }
+        guard isRecording else {
+            restartPending = false
+            return
+        }
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         // The gap is only marked here, not written: the first buffer of the
@@ -828,15 +833,22 @@ final class MicRecorder: @unchecked Sendable {
                 "warning: \(recent) mic restarts in \(Int(Self.stormWindow))s — capturing raw\n".utf8
             ))
         }
-        let voice = Config.micVoiceProcessing() && !storming
+        let voice = Config.micVoiceProcessing() && !storming && !voiceProcessingFailed
         do {
             // The new route may be one the voice unit can't take (rca-001), or
             // the call app's microphone may refuse us; each gives way in turn.
             try attachWithFallbacks(voiceProcessing: voice, reusingFile: true)
+            restartPending = false
         } catch {
+            // Keep `restartPending` true while the retry timer is armed so
+            // overlapping config changes or route ticks do not multiply retries.
+            restartPending = true
             FileHandle.standardError.write(Data("mic: retrying restart in 2s\n".utf8))
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                guard let self, self.isRecording else { return }
+                guard let self, self.isRecording else {
+                    self?.restartPending = false
+                    return
+                }
                 self.restartCapture()
             }
             return
@@ -898,7 +910,9 @@ final class MicRecorder: @unchecked Sendable {
     /// down and restart raw, discarding the silent prefix so the track's
     /// timestamps start at real audio.
     private func fallBackToRaw() {
-        guard isRecording else { return }
+        guard isRecording, !restartPending else { return }
+        voiceProcessingFailed = true
+        restartPending = true
         FileHandle.standardError.write(Data(
             "warning: voice processing delivered silence — restarting mic raw\n".utf8
         ))
@@ -911,14 +925,18 @@ final class MicRecorder: @unchecked Sendable {
             let now = Date()
             let index = state.withLock { $0.log.open(at: now, lastBufferAt: $0.lastBufferAt) }
             do {
-                try attach(voiceProcessing: false, reusingFile: true)
+                try attachWithFallbacks(voiceProcessing: false, reusingFile: true)
+                restartPending = false
                 noteRestart(index)
             } catch {
                 FileHandle.standardError.write(Data(
                     "mic raw fallback failed: \(error) — retrying in 2s\n".utf8
                 ))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                    guard let self, self.isRecording else { return }
+                    guard let self, self.isRecording else {
+                        self?.restartPending = false
+                        return
+                    }
                     self.restartCapture()
                 }
             }
@@ -932,7 +950,9 @@ final class MicRecorder: @unchecked Sendable {
         }
         do {
             try attachWithFallbacks(voiceProcessing: false, reusingFile: false)
+            restartPending = false
         } catch {
+            restartPending = false
             // The watchdog reports a track with no file as stalled, so this
             // reaches the person as well as the log.
             FileHandle.standardError.write(Data(

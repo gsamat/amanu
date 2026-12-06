@@ -184,9 +184,13 @@ actor AssemblyAIEngine: TranscriptionEngine {
                 do {
                     return try await poll(id: submitted.id, job: job)
                 } catch let failure as CloudHTTP.Failure
-                    where [401, 403, 404].contains(failure.status ?? 0) {
-                    // Expired, deleted, or not this key's to see. The upload
-                    // is the only way back to a transcript.
+                    where failure.status == 404
+                        || (submitted.keyDigest == nil && [401, 403].contains(failure.status ?? 0)) {
+                    // Expired, deleted, or a legacy job file from before key
+                    // digests were recorded whose key no longer matches. When a
+                    // recorded key digest *does* match, keep the job id intact
+                    // so temporary auth/billing issues do not re-upload and
+                    // bill the same meeting twice.
                     note("\(submitted.id) is gone (\(failure)) — submitting again")
                     try? FileManager.default.removeItem(at: job)
                 }

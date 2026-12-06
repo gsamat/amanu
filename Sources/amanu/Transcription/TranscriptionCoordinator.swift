@@ -73,13 +73,6 @@ actor TranscriptionCoordinator {
     /// Queue a finished session. With transcription disabled in config, the
     /// on_stop hook still fires — it just gets an untranscribed folder.
     func enqueue(_ sessionDir: URL) {
-        guard Config.transcriptionEnabled() else {
-            Task {
-                do { try await archiveRecordingOnly(sessionDir) }
-                catch { log(sessionDir, "recording-only archive deferred: \(error)") }
-            }
-            return
-        }
         requeueHeldBack()
         add(sessionDir)
         drainIfIdle()
@@ -126,7 +119,13 @@ actor TranscriptionCoordinator {
     func resumePending(root: URL) {
         // A config that cannot be read holds the queue — see `Config.Unreadable`.
         // The app offers the folder again once the file is fixed.
-        guard Config.unreadableReason == nil, Config.transcriptionEnabled() else { return }
+        guard Config.unreadableReason == nil else { return }
+        if !Config.transcriptionEnabled() {
+            let uncompressed = Self.uncompressedRecordingOnlySessions(in: root)
+            for dir in uncompressed { add(dir) }
+            drainIfIdle()
+            return
+        }
         requeueHeldBack()
         let pending = Self.pendingSessions(in: root)
         for dir in pending { add(dir) }
@@ -136,6 +135,17 @@ actor TranscriptionCoordinator {
             ))
         }
         drainIfIdle()
+    }
+
+    static func uncompressedRecordingOnlySessions(in root: URL) -> [URL] {
+        let fm = FileManager.default
+        return SessionInventory.sessionFolders(in: root).filter { dir in
+            guard !SessionClaim.isHeld(dir) else { return false }
+            guard (SessionState.value(dir, "compressed") as? Bool) != true else { return false }
+            let hasMic = fm.fileExists(atPath: dir.appendingPathComponent("mic.caf").path)
+            let hasSystem = fm.fileExists(atPath: dir.appendingPathComponent("system.caf").path)
+            return hasMic || hasSystem
+        }
     }
 
     /// The folders `resumePending` would take, as a plain question about a
@@ -176,6 +186,14 @@ actor TranscriptionCoordinator {
     private func drain() async {
         while !queue.isEmpty {
             let dir = queue.removeFirst()
+            if !Config.transcriptionEnabled() {
+                do {
+                    try await archiveRecordingOnly(dir)
+                } catch {
+                    log(dir, "recording-only archive deferred: \(error)")
+                }
+                continue
+            }
             publish(.transcribing(session: dir.lastPathComponent, queued: queue.count))
             do {
                 try await transcribeAndAnnounce(dir)
@@ -456,7 +474,12 @@ actor TranscriptionCoordinator {
         // and neither reads the audio: they work from the transcript. Making
         // the gigabyte wait for a model it isn't going to be shown to would be
         // paying twice for nothing.
-        TrackCompressor.settle(sessionDir: dir)
+        // Evaluate `keep_audio` on this task so `@TaskLocal Home.current` is
+        // preserved before moving audio compression onto a utility thread.
+        let keepAudio = Config.keepAudio()
+        await Task.detached(priority: .utility) {
+            TrackCompressor.settle(sessionDir: dir, keepAudio: keepAudio)
+        }.value
         TranscriptionScratch.remove(in: dir)
         return engine
     }
@@ -477,9 +500,9 @@ actor TranscriptionCoordinator {
         in dir: URL, mic: SessionMeta.Track, system: SessionMeta.Track
     ) async throws -> OfflineEchoAudio.Result? {
         let microphone = OfflineEchoAudio.Source(
-            url: dir.appendingPathComponent(mic.file), channel: mic.channel ?? 0, offsetMs: mic.offsetMs)
+            url: dir.appendingPathComponent(mic.file), channel: mic.channel, offsetMs: mic.offsetMs)
         let reference = OfflineEchoAudio.Source(
-            url: dir.appendingPathComponent(system.file), channel: system.channel ?? 0, offsetMs: system.offsetMs)
+            url: dir.appendingPathComponent(system.file), channel: system.channel, offsetMs: system.offsetMs)
         let factory = echoCanceller
         log(dir, "removing acoustic echo from a microphone copy before transcription")
         let worker = Task.detached(priority: .utility) {

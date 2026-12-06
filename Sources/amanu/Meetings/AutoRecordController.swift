@@ -27,6 +27,11 @@ protocol AutoRecordedSession: AnyObject {
     var lastMicSoundAt: Date? { get }
     var lastSystemSoundAt: Date? { get }
     var levelsMeasurable: Bool { get }
+    var isPaused: Bool { get }
+}
+
+extension AutoRecordedSession {
+    var isPaused: Bool { false }
 }
 
 extension RecordingSession: AutoRecordedSession {}
@@ -400,6 +405,7 @@ final class AutoRecordController {
         let event = calendar?.bestMatch(for: now)
         let context = MeetingContext(meeting: event, app: mic.names.first, appFamilies: mic.families)
         if attemptStart(.micActivity, context, now: now) {
+            if let event { markHandled(event) }
             currentEventEnd = event?.end
             lastDecision = localised(
                 "started from mic activity (\(mic.names.first ?? "call app"))",
@@ -475,8 +481,11 @@ final class AutoRecordController {
 
         // Backstop: nobody has said anything on either track for a long while.
         // Independent of who holds the microphone, which is the point — this is
-        // what catches an app that never lets the device go.
-        if session.levelsMeasurable, min(micQuietFor, farEndQuietFor) > settings.silenceStop {
+        // what catches an app that never lets the device go. Paused recordings
+        // write silence on purpose, so the silence backstop stands down while
+        // paused.
+        if !session.isPaused, session.levelsMeasurable,
+           min(micQuietFor, farEndQuietFor) > settings.silenceStop {
             lastDecision = localised(
                 "stopped after \(Int(settings.silenceStop / 60)) min of silence",
                 "остановила после \(Int(settings.silenceStop / 60)) мин тишины")
