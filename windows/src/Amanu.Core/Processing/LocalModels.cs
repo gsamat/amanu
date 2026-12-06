@@ -27,7 +27,7 @@ public static class ModelCatalog
                 271_803_328,
                 "gigaam-v3-ctc-Q8_0.gguf"),
             ["whisper"] = new(
-                "https://huggingface.co/handy-computer/whisper-large-v3-turbo-gguf/resolve/main/whisper-large-v3-turbo-Q8_0.gguf",
+                "https://huggingface.co/handy-computer/whisper-large-v3-turbo-gguf/resolve/a07a5c1b3f8a52c213fa1b891f1f1d71052e8244/whisper-large-v3-turbo-Q8_0.gguf",
                 "b2e30cc286bc9f3aba4db9099fc7403543497c05ce7100d0d83091ddfd25a183",
                 886_381_760,
                 "whisper-large-v3-turbo-Q8_0.gguf"),
