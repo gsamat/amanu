@@ -47,6 +47,8 @@ actor EngineResolver {
     /// they fail at once rather than starting another half-gigabyte download
     /// for every session in the queue; the next drain tries afresh.
     private var unpreparable: [String: EnginePreparationFailed] = [:]
+    private var languagePolicies: [TranscriptionLanguagePolicy]?
+    private var whisperVAD: Bool?
 
     init(fixed: TranscriptionEngine? = nil, environment: Environment = .live) {
         fixedEngine = fixed
@@ -56,6 +58,7 @@ actor EngineResolver {
     /// The engine this session asks for, prepared.
     func engine(for session: URL) async throws -> TranscriptionEngine {
         if let fixedEngine { return try await hold(fixedEngine.name, fixedEngine) }
+        await refreshLanguageConfiguration()
         let configured = Self.configuredEngine(for: session)
         if !Self.knownEngines.contains(configured) {
             FileHandle.standardError.write(Data(
@@ -115,6 +118,7 @@ actor EngineResolver {
     /// The local engine for one session whose cloud engine failed for want
     /// of a network. The next session is resolved from scratch.
     func localFallback() async throws -> TranscriptionEngine {
+        await refreshLanguageConfiguration()
         let configured = Config.transcriptionLocalEngine()
         let resolved = environment.supportsLocalEngine(configured)
             ? configured
@@ -129,7 +133,27 @@ actor EngineResolver {
         let engines = held.values
         held = [:]
         unpreparable = [:]
+        languagePolicies = nil
+        whisperVAD = nil
         for engine in engines { await engine.release() }
+    }
+
+    /// A language or Whisper VAD decision takes effect for the next session,
+    /// not halfway through a running one. Keep a model only while its policy
+    /// still fits; changing a code ignored by Auto deliberately does not reload it.
+    private func refreshLanguageConfiguration() async {
+        let current = [
+            Config.transcriptionLanguagePolicy(for: "whisper"),
+            Config.transcriptionLanguagePolicy(for: "parakeet"),
+        ]
+        let currentVAD = Config.whisperVAD()
+        guard languagePolicies != current || whisperVAD != currentVAD else { return }
+        let old = held.values
+        held = [:]
+        unpreparable = [:]
+        languagePolicies = current
+        whisperVAD = currentVAD
+        for engine in old { await engine.release() }
     }
 
     private func cloud(_ provider: String) async throws -> TranscriptionEngine {

@@ -501,6 +501,12 @@ enum DoctorReport {
     private static func checkVerifiedLocal(
         name: String, downloaded: Bool, sizeLabel: String
     ) -> Check {
+        let policy = Config.transcriptionLanguagePolicy(for: name)
+        if let reason = policy.unsupportedReason(engine: name, model: name) {
+            return Check(
+                name: "transcription", status: .warn(reason),
+                remediation: "choose a valid transcription.language_mode and transcription.language")
+        }
         if downloaded {
             return Check(name: "transcription", status: .ok, remediation: nil)
         }
@@ -532,12 +538,19 @@ enum DoctorReport {
         // Resolved through the engine so the cache we check can't drift from
         // the model we'd actually download.
         let version = ParakeetEngine.configuredVersion()
+        let label = version == .v2 ? "v2" : "v3"
+        let policy = Config.transcriptionLanguagePolicy(for: "parakeet")
+        if let reason = policy.unsupportedReason(engine: "parakeet", model: label) {
+            return Check(
+                name: "transcription", status: .warn(reason),
+                remediation: "choose Auto or a different engine in Settings")
+        }
 
         // v2 doesn't fail on other languages, it returns English-looking
         // nonsense — the failure you only notice by reading the transcript.
         // Catch the mismatched config here rather than after the meeting.
         if version == .v2,
-           let language = Config.transcriptionLanguage(),
+           let language = Config.transcriptionLanguageHint(),
            language != "en" {
             return Check(
                 name: "transcription",
@@ -551,7 +564,6 @@ enum DoctorReport {
         if AsrModels.modelsExist(at: cache, version: version) {
             return Check(name: "transcription", status: .ok, remediation: nil)
         }
-        let label = version == .v2 ? "v2" : "v3"
         return Check(
             name: "transcription",
             status: .warn("parakeet \(label) models not downloaded (~600 MB)"),
@@ -594,13 +606,19 @@ enum DoctorReport {
                     + " && chmod 600 \(cloudKeyPath(provider).path)"
             )
         }
-        let expected = MeetingLanguages.expected(primary: Config.transcriptionLanguage())
+        let policy = Config.transcriptionLanguagePolicy(for: provider)
+        if let reason = policy.unsupportedReason(engine: provider, model: "") {
+            return Check(
+                name: "transcription", status: .warn(reason),
+                remediation: "choose a valid transcription.language_mode and transcription.language")
+        }
+        let expected = policy.expectedLanguages
         guard !expected.isEmpty else {
             return Check(
                 name: "transcription",
                 status: .warn("\(provider) · key ok · no language set (detects from any)"),
-                remediation: "set transcription.language (e.g. \"ru\") — detection over every "
-                    + "language it knows can pick wrong on a short or noisy meeting"
+                remediation: "for a monolingual recording, choose transcription.language_mode=fixed "
+                    + "and transcription.language (e.g. \"ru\")"
             )
         }
         return Check(
