@@ -1,5 +1,6 @@
 # amanu 0.6.6
 
+- Added independent real-time dBFS segment level meters for **Microphone** and **Other side** (system audio) in the status window during recording.
 - Added opt-in local far-side speaker diarization (`transcription.local_diarization`, Apple Silicon) via FluidAudio’s offline VBx model to split remote speakers into `them A`, `them B`, etc. without leaving the Mac.
 - Added unified **Recognition language** controls (**Automatic** vs **Fixed** mode, including custom language codes) across all transcription engines, plus opt-in local Silero VAD (`transcription.whisper.vad`) for Whisper.
 - Added `amanu transcribe <file>...` CLI command to transcribe standalone audio/video files to `.txt`, `.srt`, `.vtt`, or `--stdout` using your configured engine and cached by content hash without cluttering `~/Recordings` (with optional `--summary` and `--save-to-recordings`).
