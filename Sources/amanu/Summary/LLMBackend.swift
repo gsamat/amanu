@@ -448,10 +448,55 @@ struct LLMBackend: Sendable {
         guard result.status == 0 else {
             throw LLMError.exit(
                 Int(result.status),
-                String(decoding: result.stderr.prefix(600), as: UTF8.self)
-                    + String(decoding: result.stdout.suffix(600), as: UTF8.self))
+                failureText(stderr: result.stderr, stdout: result.stdout, input: input))
         }
         return String(decoding: result.stdout, as: UTF8.self)
+    }
+
+    /// What a failed command said about why, for the session log and for the
+    /// checks that decide whether to try again later.
+    ///
+    /// The reason is at the end, not the start: `codex exec` opens stderr with
+    /// a banner and then echoes its whole input — the transcript — before the
+    /// error that ended the run, so the head of its stderr is the one part
+    /// certain not to say what went wrong. Everything up to the end of the
+    /// echo is dropped rather than merely scrolled past, because a meeting
+    /// that talked about a quota must not read as a spent one.
+    static func failureText(stderr: Data, stdout: Data, input: String) -> String {
+        var said = String(decoding: stderr, as: UTF8.self)
+        let lastLine = input.split(separator: "\n").last { !$0.allSatisfy(\.isWhitespace) }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        if let lastLine, !lastLine.isEmpty {
+            var searchEnd = said.endIndex
+            while let match = said.range(
+                of: lastLine, options: [.literal, .backwards], range: said.startIndex..<searchEnd)
+            {
+                let lineStart = said[..<match.lowerBound].lastIndex(of: "\n")
+                    .map { said.index(after: $0) } ?? said.startIndex
+                let lineEnd = said[match.upperBound...].firstIndex(of: "\n") ?? said.endIndex
+                if said[lineStart..<lineEnd].trimmingCharacters(in: .whitespaces) == lastLine {
+                    said = "[input]" + said[lineEnd...]
+                    break
+                }
+                searchEnd = match.lowerBound
+            }
+        }
+        let parts = [
+            tail(said, limit: 1000),
+            tail(String(decoding: stdout, as: UTF8.self), limit: 400),
+        ]
+        // A line break between the two, so that neither stream's last words
+        // run into the other's first and spell a marker neither said.
+        return parts.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// The last `limit` characters, from the start of a line where one begins
+    /// inside them.
+    private static func tail(_ text: String, limit: Int) -> String {
+        guard text.count > limit else { return text }
+        let end = text.suffix(limit)
+        guard let newline = end.firstIndex(of: "\n") else { return "…" + end }
+        return "…" + end[end.index(after: newline)...]
     }
 
 }
@@ -489,6 +534,21 @@ enum LLMError: Error, CustomStringConvertible {
         return Self.usageLimitMarkers.contains { haystack.contains($0) }
     }
 
+    /// Whether a borrowed CLI has lost its sign-in: an expired OAuth session,
+    /// or a login that was never made on this machine.
+    ///
+    /// Deliberately not transient: a CLI found inside a desktop app and never
+    /// signed in at all would otherwise keep sessions deferred and retried on
+    /// every launch forever. Only the last few lines are read so an MCP
+    /// server's chatter earlier in the run is not mistaken for the CLI's own
+    /// verdict.
+    var isSignedOut: Bool {
+        guard case .exit(_, let output) = self else { return false }
+        let haystack = output.split(separator: "\n").suffix(4).joined(separator: "\n")
+            .lowercased()
+        return Self.signedOutMarkers.contains { haystack.contains($0) }
+    }
+
     /// Whether the same request would plausibly succeed later: no network, a
     /// server that fell over, a local model that isn't running yet.
     ///
@@ -513,6 +573,15 @@ enum LLMError: Error, CustomStringConvertible {
     private static let usageLimitMarkers = [
         "usage limit", "rate limit", "quota", "limit reached", "out of credit",
         "insufficient_quota", "429",
+    ]
+
+    /// What `claude` and `codex` print when they have nobody signed in, using
+    /// phrases specific to the CLI's own sign-in rather than generic strings
+    /// an MCP server might emit.
+    private static let signedOutMarkers = [
+        "please run /login", "run codex login", "not logged in",
+        "oauth session expired", "oauth token expired", "oauth token revoked",
+        "access token could not be refreshed",
     ]
 
     /// What a CLI says when the fault is the network or the far end rather
@@ -558,6 +627,10 @@ enum LLMError: Error, CustomStringConvertible {
 
     static func isUsageLimit(_ error: Error) -> Bool {
         (error as? LLMError)?.isUsageLimit ?? false
+    }
+
+    static func isSignedOut(_ error: Error) -> Bool {
+        (error as? LLMError)?.isSignedOut ?? false
     }
 
     /// Whether the request never reached anybody: no network, a name that

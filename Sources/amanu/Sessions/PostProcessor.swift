@@ -49,7 +49,13 @@ enum PostProcessor {
     /// backends it failed with, so a `failed` step whose recorded fingerprint
     /// no longer matches `MeetingEgress.fingerprint` is offered once more. A
     /// `failed` with no fingerprint predates the rule and stays given up.
-    static func outstanding(_ dir: URL, policy: Policy = .configured) -> Work {
+    /// `retryingFailed` is for an explicit human retry (Finish processing or
+    /// `amanu process`): someone who just signed a CLI back in or corrected a
+    /// model name is owed another attempt even if the failure fingerprint did
+    /// not change. Automatic sweeps never pass it.
+    static func outstanding(
+        _ dir: URL, policy: Policy = .configured, retryingFailed: Bool = false
+    ) -> Work {
         let fm = FileManager.default
         func exists(_ name: String) -> Bool {
             fm.fileExists(atPath: dir.appendingPathComponent(name).path)
@@ -57,6 +63,7 @@ enum PostProcessor {
         let meta = SessionState.read(dir) ?? [:]
         func gaveUp(_ statusKey: String, _ fingerprintKey: String,
                     _ purpose: MeetingEgress.Purpose) -> Bool {
+            guard !retryingFailed else { return false }
             guard let status = meta[statusKey] as? String,
                   status != SessionState.deferred
             else { return false }
@@ -105,7 +112,9 @@ enum PostProcessor {
     /// say which steps it is exercising instead of inheriting whatever the
     /// machine owner has turned on this week.
     @discardableResult
-    static func finish(_ dir: URL, policy: Policy = .configured) async -> Work {
+    static func finish(
+        _ dir: URL, policy: Policy = .configured, retryingFailed: Bool = false
+    ) async -> Work {
         // Both steps hand the transcript to a model chosen by the config, so
         // they wait while it cannot be read — see `Config.Unreadable`.
         if let reason = Config.unreadableReason {
@@ -113,7 +122,7 @@ enum PostProcessor {
                 "post-processing waits — config.json can't be read (\(reason))", to: dir)
             return Work()
         }
-        let work = outstanding(dir, policy: policy)
+        let work = outstanding(dir, policy: policy, retryingFailed: retryingFailed)
         guard !work.isEmpty else { return work }
 
         do {

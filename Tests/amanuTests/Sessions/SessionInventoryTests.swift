@@ -97,6 +97,7 @@ struct SessionInventoryTests {
         #expect(item.summary == .done)
         #expect(!item.isOutstanding)
         #expect(PostProcessor.outstanding(dir).isEmpty)
+        #expect(PostProcessor.outstanding(dir, retryingFailed: true).isEmpty)
     }
 
     @Test("A transcribed session with no names or summary owes both")
@@ -138,6 +139,33 @@ struct SessionInventoryTests {
         #expect(PostProcessor.outstanding(failed, policy: Self.allPostProcessing).isEmpty)
     }
 
+    @Test("Failed naming and summary are tried again when a person asks")
+    @MainActor
+    func failedWorkComesBackWhenAskedFor() throws {
+        let failed = try Self.session(state: [
+            SessionState.Key.speakersStatus: "failed",
+            SessionState.Key.summaryStatus: "failed",
+        ])
+        let finished = try Self.session(speakers: true, summary: true)
+        defer {
+            try? FileManager.default.removeItem(at: failed)
+            try? FileManager.default.removeItem(at: finished)
+        }
+
+        let item = try #require(SessionInventory.item(for: failed, policy: Self.allPostProcessing))
+        #expect(item.postProcessingFailed)
+        #expect(PostProcessor.outstanding(
+            failed, policy: Self.allPostProcessing, retryingFailed: true)
+            == .init(names: true, summary: true))
+        #expect(RecordingsWindow.decision(for: item, policy: Self.allPostProcessing) == .finish)
+
+        #expect(PostProcessor.outstanding(
+            finished, policy: Self.allPostProcessing, retryingFailed: true).isEmpty)
+        let done = try #require(SessionInventory.item(
+            for: finished, policy: Self.allPostProcessing))
+        #expect(!done.postProcessingFailed)
+    }
+
     @Test("A retired session shows why, and is owed nothing until re-queued")
     func retiredSessionExplainsItself() throws {
         let dir = try Self.session(transcript: false, state: [
@@ -150,6 +178,7 @@ struct SessionInventoryTests {
         // Nothing to name or summarize without a transcript — and crucially,
         // no post-processing attempt that could burn its way to "failed".
         #expect(PostProcessor.outstanding(dir).isEmpty)
+        #expect(PostProcessor.outstanding(dir, retryingFailed: true).isEmpty)
     }
 
     @Test("Re-transcribing clears failure marks and retains the completed files")

@@ -576,7 +576,8 @@ final class RecordingsWindow: NSObject {
         let item = selected
         finishButton.isEnabled = !working && (selectedVersion?.isRequest == true
             ? item?.transcript.isOutstanding ?? false
-            : artifactDirectory.map { !PostProcessor.outstanding($0).isEmpty } ?? item?.isOutstanding ?? false)
+            : artifactDirectory.map { !PostProcessor.outstanding($0, retryingFailed: true).isEmpty }
+                ?? (item.map { $0.isOutstanding || $0.postProcessingFailed } ?? false))
         retranscribeButton.isEnabled = !working && (item?.hasAudio ?? false)
         openTranscriptButton.isEnabled = selectedVersion?.isRequest != true && (artifactDirectory.map {
             PostProcessor.readTranscript($0) != nil || FileManager.default.fileExists(
@@ -639,7 +640,8 @@ final class RecordingsWindow: NSObject {
         case .transcribe(let clearingFirst):
             return .transcribe(clearingFirst: clearingFirst)
         case .finish:
-            return PostProcessor.outstanding(item.dir, policy: policy).isEmpty
+            return PostProcessor.outstanding(item.dir, policy: policy, retryingFailed: true)
+                .isEmpty
                 ? .nothingOwed
                 : .finish
         }
@@ -655,13 +657,29 @@ final class RecordingsWindow: NSObject {
             "Всё, что можно было сделать, уже сделано.")
     }
 
+    /// Said when a retry came back failed. Naming the log file saves a person
+    /// hunting for why, since the window has no room for a full error block.
+    static var failedAgainLine: String {
+        localised(
+            "It didn't work this time either. transcribe.log in the recording's folder says why.",
+            "Снова не вышло. Почему — написано в transcribe.log в папке записи.")
+    }
+
+    /// Said when a retry reached no model at all.
+    static var deferredAgainLine: String {
+        localised(
+            "No model could be reached just now. It will be tried again when the network is back.",
+            "Сейчас не получилось достучаться ни до одной модели — попробую ещё раз сам, "
+                + "когда появится сеть.")
+    }
+
     @objc private func finishClicked() {
         guard let item = selected else { return }
         if let version = selectedVersion, !version.isRequest, version.dir != item.dir {
             working = true
             updateButtons()
             Task {
-                await PostProcessor.finish(version.dir)
+                await PostProcessor.finish(version.dir, retryingFailed: true)
                 working = false
                 reload()
             }
@@ -689,10 +707,17 @@ final class RecordingsWindow: NSObject {
             working = true
             updateButtons()
             Task {
-                let work = await PostProcessor.finish(item.dir)
+                let work = await PostProcessor.finish(item.dir, retryingFailed: true)
                 working = false
                 reload()
-                if work.isEmpty { say(Self.nothingDoneLine(for: item.dir), about: item) }
+                let after = SessionInventory.item(for: item.dir)
+                if work.isEmpty {
+                    say(Self.nothingDoneLine(for: item.dir), about: item)
+                } else if after?.postProcessingFailed == true {
+                    say(Self.failedAgainLine, about: item)
+                } else if after?.speakers == .deferred || after?.summary == .deferred {
+                    say(Self.deferredAgainLine, about: item)
+                }
             }
         }
     }
