@@ -131,6 +131,13 @@ struct Home: Sendable {
 
     var defaultRecordings: URL { url.appendingPathComponent("Recordings", isDirectory: true) }
 
+    /// Where `amanu transcribe` caches standalone files by hash so repeated runs
+    /// (for example exporting `.srt` after `.txt`) reuse the transcript without
+    /// cluttering the user's meetings list in `~/Recordings`.
+    var cliTranscriptions: URL {
+        url.appendingPathComponent("Library/Application Support/amanu/cli-transcriptions", isDirectory: true)
+    }
+
     /// A path as a person writes it, with `~` meaning this home.
     ///
     /// Not `expandingTildeInPath`, which always means the real one: a test's

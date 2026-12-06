@@ -31,6 +31,24 @@ enum PostProcessor {
                 names: Config.speakerNames().enabled,
                 summary: MeetingEgress.route(for: .summary) != nil)
         }
+
+        /// The configured policy, narrowed by what the session says about
+        /// itself.
+        ///
+        /// A folder `amanu transcribe` makes for a file was asked for that
+        /// file's text and nothing more, and records it as `transcript_only`:
+        /// a downloaded talk is not a meeting, and naming its one speaker and
+        /// summarizing it would spend a model call each on an answer nobody
+        /// asked for. Such a session owes neither step — to the run that made
+        /// it, to the sweep at the next launch, or to the button — which is
+        /// the same state a step is in when the config turns it off, and it
+        /// is shown the same way. The command's `--summary` takes the note
+        /// back, and the session is then finished like any other.
+        static func configured(for dir: URL) -> Policy {
+            guard SessionState.value(dir, SessionState.Key.transcriptOnly) as? Bool == true
+            else { return configured }
+            return Policy(names: false, summary: false)
+        }
     }
 
     /// Steps outstanding for one session, in the order they must run.
@@ -53,9 +71,13 @@ enum PostProcessor {
     /// `amanu process`): someone who just signed a CLI back in or corrected a
     /// model name is owed another attempt even if the failure fingerprint did
     /// not change. Automatic sweeps never pass it.
+    /// `policy` defaults to the session's own reading of the config, which is
+    /// the configured one unless the folder says it was only ever asked for
+    /// its transcript.
     static func outstanding(
-        _ dir: URL, policy: Policy = .configured, retryingFailed: Bool = false
+        _ dir: URL, policy: Policy? = nil, retryingFailed: Bool = false
     ) -> Work {
+        let policy = policy ?? .configured(for: dir)
         let fm = FileManager.default
         func exists(_ name: String) -> Bool {
             fm.fileExists(atPath: dir.appendingPathComponent(name).path)
@@ -113,7 +135,7 @@ enum PostProcessor {
     /// machine owner has turned on this week.
     @discardableResult
     static func finish(
-        _ dir: URL, policy: Policy = .configured, retryingFailed: Bool = false
+        _ dir: URL, policy: Policy? = nil, retryingFailed: Bool = false
     ) async -> Work {
         // Both steps hand the transcript to a model chosen by the config, so
         // they wait while it cannot be read — see `Config.Unreadable`.

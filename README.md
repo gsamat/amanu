@@ -358,8 +358,22 @@ amanu record stop
 amanu sessions               # list recordings and outstanding work
 amanu process <folder>       # finish or retry one meeting
 amanu format-transcripts     # rebuild AssemblyAI Markdown from saved transcripts
+amanu transcribe note.m4a    # transcribe a file: writes note.txt beside it
+amanu transcribe talk.mp4 --format srt --format vtt
+amanu transcribe *.m4a --output-dir ~/Transcripts
+amanu transcribe note.m4a --stdout | pbcopy
 amanu setup                  # reopen first-run setup
 ```
+
+`amanu transcribe` runs audio or video files through the same importer and
+transcription engine your configuration already chose, and writes `.txt`,
+`.srt`, or `.vtt` beside each file (or into `--output-dir`, or to `--stdout`).
+By default, standalone CLI files are cached by content hash under
+`~/Library/Application Support/amanu/cli-transcriptions` so re-exporting in
+another format reuses the transcript without cluttering `~/Recordings`, and
+speaker naming / summarization are skipped. Pass `--summary` to also name
+speakers and summarize, or `--save-to-recordings` to keep the session in your
+Recordings folder.
 
 Run `amanu --help` or `amanu <command> --help` for the complete command-line
 interface. Most people never need it: recording and post-processing are

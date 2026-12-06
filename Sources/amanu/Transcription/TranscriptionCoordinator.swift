@@ -271,7 +271,7 @@ actor TranscriptionCoordinator {
     /// it wants the failure back to print and to exit on. The work is the same
     /// either way, down to pulling one channel out of `audio.m4a` — a settled
     /// session has nothing else left to transcribe from.
-    func transcribeNow(_ dir: URL) async throws {
+    func transcribeNow(_ dir: URL, releaseWhenDone: Bool = true) async throws {
         do {
             try await transcribeAndAnnounce(dir)
         } catch let busy as SessionClaim.Busy {
@@ -279,21 +279,21 @@ actor TranscriptionCoordinator {
             // against it — the person gets the sentence and the folder is left
             // exactly as the process that owns it expects to find it.
             log(dir, "\(busy)")
-            await releaseEngine()
+            if releaseWhenDone { await releaseEngine() }
             throw busy
         } catch let held as Config.Unreadable {
             log(dir, "\(held)")
-            await releaseEngine()
+            if releaseWhenDone { await releaseEngine() }
             throw held
         } catch is AlreadyTranscribed {
             // The transcript asked for exists: whoever wrote it did the work.
         } catch {
             log(dir, "transcription failed: \(error)")
             TranscriptionFailurePolicy.record(error, for: dir, engine: current)
-            await releaseEngine()
+            if releaseWhenDone { await releaseEngine() }
             throw error
         }
-        await releaseEngine()
+        if releaseWhenDone { await releaseEngine() }
     }
 
     /// One session from end to end: the transcript, then the banner and the
@@ -352,7 +352,7 @@ actor TranscriptionCoordinator {
         StopHook.fireIfOwed(dir, command: onStop())
     }
 
-    private func releaseEngine() async {
+    func releaseEngine() async {
         await engines.release()
         if let diarizer { await diarizer.release() }
         diarizer = nil
