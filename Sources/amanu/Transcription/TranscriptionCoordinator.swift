@@ -42,6 +42,8 @@ actor TranscriptionCoordinator {
     /// The engine the session in hand was given, for the failure report when
     /// it throws: nil until one was prepared.
     private var current: TranscriptionEngine?
+    private var diarizer: DiarizationEngine?
+    private var diarizationFailure: String?
     private let onStop: @Sendable () -> String?
     private let echoCanceller: EchoCancellerFactory
     private let keepAwake: Wakefulness.Hold
@@ -352,6 +354,35 @@ actor TranscriptionCoordinator {
 
     private func releaseEngine() async {
         await engines.release()
+        if let diarizer { await diarizer.release() }
+        diarizer = nil
+        diarizationFailure = nil
+    }
+
+    private func wantsLocalDiarization(
+        engine: TranscriptionEngine, meta: SessionMeta
+    ) -> Bool {
+        Config.transcriptionLocalDiarization()
+            && Platform.supportsAppleSiliconModels
+            && engine.input == .perTrack
+            && !meta.isSingleSource
+            && meta.track(for: "them") != nil
+    }
+
+    private func preparedDiarizer(in dir: URL) async -> DiarizationEngine? {
+        if let diarizer { return diarizer }
+        if diarizationFailure != nil { return nil }
+        let engine = DiarizationEngine()
+        do {
+            try await engine.prepare()
+        } catch {
+            diarizationFailure = "\(error)"
+            log(dir, "local diarization unavailable — \(error); the far side stays \"them\"")
+            return nil
+        }
+        diarizer = engine
+        log(dir, "local diarization ready (\(engine.model))")
+        return engine
     }
 
     /// The session had its transcript by the time its claim was taken.
@@ -408,8 +439,14 @@ actor TranscriptionCoordinator {
             SessionState.update(dir, with: ["audio_echo_cancellation": nil])
         }
 
+        var farSide: DiarizationEngine?
+        if wantsLocalDiarization(engine: engine, meta: meta) {
+            farSide = await preparedDiarizer(in: dir)
+        }
+
         let inputs = TranscriptionInputs(
-            session: dir, audio: audioDirectory, meta: meta, engine: engine)
+            session: dir, audio: audioDirectory, meta: meta, engine: engine,
+            diarizer: farSide)
         var merged: [Transcript.Segment]
         var echoFilterRan = false
         var echoesDropped = 0

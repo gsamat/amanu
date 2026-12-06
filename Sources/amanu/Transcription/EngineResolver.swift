@@ -22,13 +22,15 @@ actor EngineResolver {
     /// answer for a Mac with keys, models and a network it does not have.
     struct Environment: Sendable {
         var localModels: @Sendable () -> Bool
+        var supportsLocalEngine: @Sendable (_ name: String) -> Bool
         var hasKey: @Sendable (_ provider: String) -> Bool
         var reachable: @Sendable (_ provider: String) async -> Bool
         var cloudEngine: @Sendable (_ provider: String) throws -> TranscriptionEngine
         var localEngine: @Sendable (_ name: String) -> TranscriptionEngine
 
         static let live = Environment(
-            localModels: { Platform.supportsLocalModels },
+            localModels: { Platform.supportsAnyLocalEngine },
+            supportsLocalEngine: { Platform.supportsLocalEngine($0) },
             hasKey: { CloudService(provider: $0).key() != nil },
             reachable: { await CloudService(provider: $0).reachable() },
             cloudEngine: { try EngineResolver.cloudEngine($0) },
@@ -62,19 +64,33 @@ actor EngineResolver {
         }
         let provider = Self.cloudProvider(configured: configured)
         let hasKey = environment.hasKey(provider)
-        let localModels = environment.localModels()
+        let requestedLocal = Config.localEngines.contains(configured)
+            ? configured : Config.transcriptionLocalEngine()
+        let localName: String
+        if environment.supportsLocalEngine(requestedLocal) {
+            localName = requestedLocal
+        } else {
+            let intelDefault = Platform.defaultLocalEngine(appleSilicon: false)
+            if environment.supportsLocalEngine(intelDefault) {
+                FileHandle.standardError.write(Data(
+                    "warning: \(requestedLocal) needs Apple Silicon — using \(intelDefault) locally\n".utf8
+                ))
+                localName = intelDefault
+            } else {
+                localName = requestedLocal
+            }
+        }
+        let localModels = environment.localModels() && environment.supportsLocalEngine(localName)
         if Config.localEngines.contains(configured), !localModels, hasKey {
             FileHandle.standardError.write(Data(
                 "warning: \(configured) needs Apple Silicon — transcribing with \(provider)\n".utf8
             ))
         }
-        let local = Config.localEngines.contains(configured)
-            ? configured : Config.transcriptionLocalEngine()
         switch Self.resolveEngine(configured: configured, hasKey: hasKey, localModels: localModels) {
         case .cloud:
             return try await cloud(provider)
         case .local:
-            return try await self.local(local)
+            return try await self.local(localName)
         case .cloudOrLocal:
             // Cloud when it's actually usable, local otherwise. Asked per
             // session rather than once, because the answer changes: the
@@ -82,14 +98,14 @@ actor EngineResolver {
             // a train.
             guard await environment.reachable(provider) else {
                 FileHandle.standardError.write(Data(
-                    "\(provider) unreachable — transcribing locally with \(local)\n".utf8
+                    "\(provider) unreachable — transcribing locally with \(localName)\n".utf8
                 ))
-                return try await self.local(local)
+                return try await self.local(localName)
             }
             do {
                 return try await cloud(provider)
             } catch {
-                return try await self.local(local)
+                return try await self.local(localName)
             }
         case .unavailable:
             throw EngineUnavailable.noLocalModels
@@ -99,7 +115,11 @@ actor EngineResolver {
     /// The local engine for one session whose cloud engine failed for want
     /// of a network. The next session is resolved from scratch.
     func localFallback() async throws -> TranscriptionEngine {
-        try await local(Config.transcriptionLocalEngine())
+        let configured = Config.transcriptionLocalEngine()
+        let resolved = environment.supportsLocalEngine(configured)
+            ? configured
+            : Platform.defaultLocalEngine(appleSilicon: false)
+        return try await local(resolved)
     }
 
     /// Whether the machine can rescue a failed cloud transcription locally.

@@ -89,6 +89,7 @@ extension EngineResolver.Environment {
     /// network, whose engines are the ones a test hands it.
     static func fake(
         localModels: Bool = true,
+        supportsLocalEngine: (@Sendable (String) -> Bool)? = nil,
         hasKey: Bool = true,
         reachable: Bool = true,
         cloud: @escaping @Sendable (String) throws -> TranscriptionEngine = { _ in
@@ -98,6 +99,7 @@ extension EngineResolver.Environment {
     ) -> Self {
         Self(
             localModels: { localModels },
+            supportsLocalEngine: supportsLocalEngine ?? { _ in localModels },
             hasKey: { _ in hasKey },
             reachable: { _ in reachable },
             cloudEngine: cloud,

@@ -114,6 +114,12 @@ enum Config {
         string(.transcriptionModel, in: load())
     }
 
+    /// Whether the far side of a per-track transcript should be diarized
+    /// locally into "them A", "them B" on Apple Silicon.
+    static func transcriptionLocalDiarization() -> Bool {
+        flag(.transcriptionLocalDiarization, in: load())
+    }
+
     /// Two-letter code for the language meetings are *mostly* in, e.g. "ru".
     ///
     /// Not a pin. Both engines identify the language themselves; what this

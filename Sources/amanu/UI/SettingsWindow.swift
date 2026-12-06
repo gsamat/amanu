@@ -298,9 +298,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             }
         }
 
-        // Nothing to weigh and nothing to delete on an Intel Mac: the local
-        // models can't run there, so they were never downloaded.
-        if Platform.supportsLocalModels {
+        if Platform.supportsAnyLocalEngine {
             form.setCustomSpacing(24, after: form.arrangedSubviews.last!)
             for view in modelsSection() { form.addArrangedSubview(view) }
         }
@@ -341,7 +339,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// deleted — and a list that only ever grew would keep offering to
     /// delete a directory that isn't there any more.
     private func refreshModels() {
-        guard Platform.supportsLocalModels else { return }
+        guard Platform.supportsAnyLocalEngine else { return }
         for view in modelsBox.arrangedSubviews {
             modelsBox.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -449,8 +447,9 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             engine: Config.transcriptionEngine(),
             cloudProvider: Config.transcriptionCloudProvider(),
             enabled: Config.transcriptionEnabled(),
-            localModels: Platform.supportsLocalModels,
-            localEngine: Config.transcriptionLocalEngine())
+            localModels: Platform.supportsAnyLocalEngine,
+            localEngine: Config.transcriptionLocalEngine(),
+            appleSilicon: Platform.supportsAppleSiliconModels)
         let updates = ModelStorage.updatesAfterDeleting(
             model.kind, choice: choice, liveEnabled: Config.liveTranscriptionEnabled())
 

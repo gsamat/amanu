@@ -121,9 +121,10 @@ enum SettingsSchema {
             return [
                 Entry(["transcription", "engine"], localised("Engine", "Движок"),
                       localised(
-                          "A cloud engine is the only one on an Intel Mac; parakeet needs Apple Silicon.",
-                          "На маке с Intel есть только облачный движок: parakeet нужен Apple Silicon."),
-                      .choice(["auto", "assemblyai", "openai", "elevenlabs"]), default: "auto", askedInSetup: true),
+                          "auto: the cloud engine when there's a key and the network answers, local Whisper or GigaAM otherwise; parakeet needs Apple Silicon.",
+                          "auto — облачный движок, когда есть ключ и отвечает сеть, иначе локальные Whisper или GigaAM; parakeet нужен Apple Silicon."),
+                      .choice(["auto", "assemblyai", "openai", "elevenlabs", "whisper", "gigaam"]),
+                      default: "auto", askedInSetup: true),
                 Entry(["transcription", "cloud"], localised("Cloud engine", "Облачный движок"),
                       localised(
                           "Which service auto uploads to when a key is available.",
@@ -132,10 +133,10 @@ enum SettingsSchema {
                 Entry(["transcription", "local_engine"],
                       localised("Local engine", "Локальный движок"),
                       localised(
-                          "Used when this universal app runs on Apple Silicon.",
-                          "Используется, когда универсальная сборка работает на Apple Silicon."),
-                      .choice(["parakeet", "whisper", "gigaam"]),
-                      default: "parakeet", askedInSetup: true),
+                          "Which private model auto uses when the cloud is unavailable. Whisper and GigaAM run on Intel CPUs.",
+                          "Какую локальную модель auto использует, когда облако недоступно. Whisper и GigaAM работают на Intel."),
+                      .choice(["whisper", "gigaam"]),
+                      default: "whisper", askedInSetup: true),
                 Entry(["transcription", "language"], localised("Meeting language", "Язык встреч"),
                       localised(
                           "Two-letter code for what meetings are mostly in. English is expected "
@@ -152,7 +153,7 @@ enum SettingsSchema {
                   localised("Show a live transcript", "Показывать расшифровку по ходу встречи"),
                   localised(
                       "Uses an additional local NVIDIA model while a meeting is being recorded.",
-                      "Пока идёт запись, работает ещё одна местная модель NVIDIA."),
+                      "Пока идёт запись, работает ещё одна локальная модель NVIDIA."),
                   .toggle, default: false, askedInSetup: true),
             Entry(["transcription", "engine"], localised("Engine", "Движок"),
                   localised(
@@ -185,6 +186,15 @@ enum SettingsSchema {
                       "v3 covers 25 European languages; v2 is English-only.",
                       "v3 знает 25 европейских языков, v2 — только английский."),
                   .choice(["v3", "v2"]), default: "v3"),
+            Entry(["transcription", "local_diarization"],
+                  localised("Tell apart the far side's speakers",
+                            "Различать говорящих на той стороне"),
+                  localised(
+                      "A second local model over the system track labels several people on the "
+                          + "other end as \"them A\", \"them B\". Off keeps one \"them\".",
+                      "Ещё одна локальная модель по дорожке системы помечает нескольких собеседников "
+                          + "как «them A», «them B». Выключено — остаётся одно «them»."),
+                  .toggle, default: false),
         ]
     }
 
@@ -192,7 +202,7 @@ enum SettingsSchema {
     // defaults for display, which a global constant can't be under strict
     // concurrency checking, and building the list is free.
     static var sections: [Section] { [
-        Section(title: localised("Recording by itself", "Запись сама по себе"), entries: [
+        Section(title: localised("Recording by itself", "Автоматическая запись"), entries: [
             Entry(["auto_record", "enabled"],
                   localised("Record meetings automatically", "Записывать встречи автоматически"),
                   localised(
@@ -395,7 +405,7 @@ enum SettingsSchema {
                             "Использовать URL сервера и его собственный ключ."),
                   .toggle, default: false, askedInSetup: true),
             Entry(["summary", "ollama_model"],
-                  localised("Local model", "Местная модель"),
+                  localised("Local model", "Локальная модель"),
                   localised("The fully-offline fallback.", "Запасной вариант, целиком без сети."),
                   .text, default: "qwen3:8b"),
             Entry(["summary", "ollama_base_url"],
@@ -741,9 +751,10 @@ enum SettingsSchema {
     /// an Intel Mac is not misspelled, and reporting a working setting as
     /// unread is the one direction `strayKeys` must never fail in.
     static var unrenderedLocalModelKeys: [String] {
-        Platform.supportsLocalModels
+        Platform.supportsAppleSiliconModels
             ? []
-            : ["live_transcription.enabled", "transcription.model"]
+            : ["live_transcription.enabled", "transcription.model",
+               "transcription.local_diarization"]
     }
 
     /// Every key the program understands, as `a.b` strings — used to spot

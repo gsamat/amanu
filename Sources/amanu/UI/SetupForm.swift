@@ -50,8 +50,9 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             engine: Config.transcriptionEngine(),
             cloudProvider: Config.transcriptionCloudProvider(),
             enabled: Config.transcriptionEnabled(),
-            localModels: Platform.supportsLocalModels,
-            localEngine: Config.transcriptionLocalEngine())
+            localModels: Platform.supportsAnyLocalEngine,
+            localEngine: Config.transcriptionLocalEngine(),
+            appleSilicon: Platform.supportsAppleSiliconModels)
     }
     var write: @MainActor ([String], Any?) -> Void = { Config.update(path: $0, value: $1) }
 
@@ -1039,11 +1040,11 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     }
 
     private func commitTranscription() {
-        let selectedLocal = localEngineCards.selected
-            ?? transcriptionChoice.localEngine
+        let selectedLocal = Platform.resolvedLocalEngine(
+            localEngineCards.selected ?? transcriptionChoice.localEngine)
         let choice = TranscriptionChoice(
             cloud: cloudSwitch.state == .on,
-            local: localSwitch.state == .on && Platform.supportsLocalModels,
+            local: localSwitch.state == .on && Platform.supportsAnyLocalEngine,
             provider: provider,
             localEngine: selectedLocal)
         for update in choice.updates {
@@ -1770,8 +1771,9 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     /// all is not missing it, so the question is answered yes there and the
     /// window stops asking.
     private var localModelIsDownloaded: Bool {
-        guard Platform.supportsLocalModels else { return true }
-        switch transcriptionChoice.localEngine {
+        let engine = transcriptionChoice.localEngine
+        guard Platform.supportsLocalEngine(engine) else { return true }
+        switch engine {
         case "whisper": return whisperModelStore.bytesOnDisk > 0
         case "gigaam": return gigaAMModelStore.bytesOnDisk > 0
         default: return parakeetIsHere()
@@ -1980,13 +1982,14 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             replacing: replacingProvider,
             inForceHasKey: Credentials.hasTranscriptionKey(for: provider))
 
-        localSwitch.isEnabled = Platform.supportsLocalModels
+        localSwitch.isEnabled = Platform.supportsAnyLocalEngine
         localSwitch.state = choice.local ? .on : .off
         localEngineCards.select(choice.localEngine)
         for card in localEngineCards.cards {
-            card.isEnabled = Platform.supportsLocalModels
+            let supported = Platform.supportsLocalEngine(card.id)
+            card.isEnabled = supported
             let button = localDownloadButtons[card.id]
-            guard Platform.supportsLocalModels else {
+            guard supported else {
                 card.report(localised("needs Apple Silicon", "нужен Apple Silicon"))
                 button?.isHidden = true
                 continue

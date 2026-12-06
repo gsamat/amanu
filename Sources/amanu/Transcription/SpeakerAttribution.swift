@@ -142,8 +142,9 @@ enum SpeakerAttribution {
         }
     }
 
-    private static func suffix(_ index: Int) -> String {
-        // A, B, … Z, then fall back to numbers rather than wrapping.
+    /// A, B, … Z, then fall back to numbers rather than wrapping. Shared with
+    /// `DiarizationAlignment` so local and cloud diarization emit matching labels.
+    static func suffix(_ index: Int) -> String {
         index < 26
             ? String(UnicodeScalar(UInt8(65 + index)))
             : String(index + 1)

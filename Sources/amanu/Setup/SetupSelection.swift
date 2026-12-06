@@ -55,18 +55,20 @@ struct TranscriptionChoice: Equatable {
         cloudProvider: String,
         enabled: Bool,
         localModels: Bool,
-        localEngine: String = "parakeet"
+        localEngine: String = "parakeet",
+        appleSilicon: Bool = Platform.supportsAppleSiliconModels
     ) -> TranscriptionChoice {
         let named = Config.cloudEngines.contains(engine)
         let namedLocal = Config.localEngines.contains(engine)
         let provider = named ? engine : cloudProvider
-        let selectedLocal = namedLocal ? engine
+        let rawLocal = namedLocal ? engine
             : (Config.localEngines.contains(localEngine) ? localEngine : "parakeet")
+        let selectedLocal = Platform.resolvedLocalEngine(rawLocal, appleSilicon: appleSilicon)
         guard enabled else {
             return TranscriptionChoice(
                 cloud: false, local: false, provider: provider, localEngine: selectedLocal)
         }
-        // Anything that isn't a provider name or "parakeet" is auto — the
+        // Anything that isn't a provider name or a local engine is auto — the
         // default, and what an unreadable value falls back to elsewhere too.
         let auto = !named && !namedLocal
         return TranscriptionChoice(

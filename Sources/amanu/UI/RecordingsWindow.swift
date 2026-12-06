@@ -17,14 +17,12 @@ final class RecordingsWindow: NSObject {
 
     static var retranscriptionEngines: [RetranscriptionEngine] {
         var engines: [RetranscriptionEngine] = []
-        if Platform.supportsLocalModels {
-            engines += [
-                .init(id: "parakeet", title: "Parakeet"),
-                .init(id: "whisper", title: "Whisper"),
-                .init(id: "gigaam", title: "GigaAM"),
-            ]
+        if Platform.supportsAppleSiliconModels {
+            engines.append(.init(id: "parakeet", title: "Parakeet"))
         }
         engines += [
+            .init(id: "whisper", title: "Whisper"),
+            .init(id: "gigaam", title: "GigaAM"),
             .init(id: "assemblyai", title: "AssemblyAI"),
             .init(id: "openai", title: "OpenAI"),
             .init(id: "elevenlabs", title: "ElevenLabs"),

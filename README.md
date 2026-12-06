@@ -263,11 +263,11 @@ are included in this repository. Amanu has no published Chocolatey package yet.
 ### macOS
 
 - macOS 14.2 or later.
-- Apple Silicon for local transcription and the live transcript.
-- The distributed app is universal (`arm64` and `x86_64`). On Intel, recording
-  and cloud transcription paths are available, but the app has not yet been
-  validated on physical Intel hardware. See [Old Macs](docs/old-macs.md) for
-  the measured boundaries.
+- Apple Silicon for Parakeet, live transcription, and local speaker diarization.
+- The distributed app is universal (`arm64` and `x86_64`). On Intel, recording,
+  cloud transcription, and local Whisper/GigaAM on CPU are available, though
+  the app has not yet been validated on physical Intel hardware. See
+  [Old Macs](docs/old-macs.md) for the measured boundaries.
 
 The release is signed with an Apple Developer ID certificate and carries a
 stapled Apple notarization ticket.
@@ -435,12 +435,14 @@ only values that differ from the defaults. A compact example:
   finishing the session, and a crash in between is made good by the next
   launch. With transcription off it runs once the recording is archived; a
   recording that could not be transcribed does not run it.
-- `transcription.*` covers `enabled`, `engine`, `cloud`, `local_engine`, `model`, and `language`.
-  `local_engine` is `parakeet` by default, `whisper`, or `gigaam`; Whisper
+- `transcription.*` covers `enabled`, `engine`, `cloud`, `local_engine`, `model`, `language`, and `local_diarization`.
+  `local_engine` is `parakeet` by default on Apple Silicon (or `whisper` on Intel), `whisper`, or `gigaam`; Whisper
   downloads about 550 MB once. GigaAM v3 downloads about 260 MB and runs
   locally through Handy's `transcribe.cpp` Metal/CPU runtime. It is Russian-only;
   Amanu splits long recordings into 20-second pieces to stay inside its trained
-  utterance window.
+  utterance window. `local_diarization` (off by default, Apple Silicon only)
+  splits voices on the remote track locally using FluidAudio's offline VBx
+  diarizer (~45 MB download on first use).
   Provider overrides are `transcription.openai.model`,
   `transcription.openai.api_key_path`,
   `transcription.assemblyai.api_key`,

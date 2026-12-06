@@ -43,7 +43,7 @@ enum DoctorReport {
             checkTranscription(),
             checkAutoRecord(),
             checkSummary(),
-        ] + [checkSpeakerNames()].compactMap { $0 }
+        ] + [checkSpeakerNames(), checkDiarization()].compactMap { $0 }
     }
 
     /// A first-run window can repair a denied microphone grant. It cannot
@@ -478,10 +478,17 @@ enum DoctorReport {
         let provider = EngineResolver.cloudProvider(configured: configured)
         if Config.cloudEngines.contains(configured) { return checkCloud(provider) }
         if configured == "auto", cloudKey(provider) != nil { return checkCloud(provider) }
-        guard Platform.supportsLocalModels else { return checkWithoutLocalModels(provider) }
-        let local = Config.localEngines.contains(configured)
+        let requestedLocal = Config.localEngines.contains(configured)
             ? configured
             : Config.transcriptionLocalEngine()
+        let local = Platform.resolvedLocalEngine(requestedLocal)
+        if configured == "parakeet", !Platform.supportsAppleSiliconModels {
+            return Check(
+                name: "transcription",
+                status: .warn("parakeet needs Apple Silicon — will use local \(local) instead"),
+                remediation: "switch to whisper or gigaam in Settings, or add a cloud key"
+            )
+        }
         switch local {
         case "whisper": return checkVerifiedLocal(
             name: "whisper", downloaded: WhisperModelStore().bytesOnDisk > 0, sizeLabel: "~550 MB")
@@ -550,6 +557,27 @@ enum DoctorReport {
             status: .warn("parakeet \(label) models not downloaded (~600 MB)"),
             remediation: "downloads automatically on first transcription — record a short test session while online"
         )
+    }
+
+    static func checkDiarization() -> Check? {
+        guard Config.transcriptionLocalDiarization() else { return nil }
+        guard Platform.supportsAppleSiliconModels else {
+            return Check(
+                name: "diarization",
+                status: .warn("local speaker diarization needs Apple Silicon — "
+                    + "the far side stays \"them\""),
+                remediation: "edit \(Config.path.path) and set "
+                    + "transcription.local_diarization = false")
+        }
+        guard DiarizationEngine.missingModels().isEmpty else {
+            return Check(
+                name: "diarization",
+                status: .warn("speaker model not downloaded — the far side stays \"them\""),
+                remediation: "downloads automatically on the first transcription — "
+                    + "record a short test session while online"
+            )
+        }
+        return Check(name: "diarization", status: .ok, remediation: nil)
     }
 
     /// The cloud engine has no models to cache; what it can be missing is a

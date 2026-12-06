@@ -1,25 +1,57 @@
 /// What this slice of the binary can do.
 ///
 /// amanu ships as one universal binary, so the same release runs on Apple
-/// Silicon and on Intel Macs. The local speech
-/// models are the one thing that does not cross over: they are Core ML
-/// packages compiled for the Neural Engine, and FluidAudio refuses them
-/// outright on x86_64 rather than falling back to the CPU — which is the
-/// honest answer, because the CPU fallback would be slower than the meeting.
-///
-/// Everything else — recording, the process tap, summaries, the cloud engine —
-/// is architecture-agnostic. So an Intel Mac gets the whole recorder and
-/// transcribes through AssemblyAI, and the code that would otherwise reach for
-/// a local model asks here first.
+/// Silicon and on Intel Macs. FluidAudio's Core ML pipelines (Parakeet,
+/// Nemotron live transcription, and local VBx diarization) require Apple
+/// Silicon and reject x86_64 outright. Whisper (`whisper.cpp`) and GigaAM
+/// (`transcribe.cpp`) ship universal CPU/Metal frameworks and run on both
+/// Apple Silicon and Intel Macs.
 enum Platform {
-    /// Whether local speech models (parakeet for the transcript, Nemotron for
-    /// the live one) can run at all. Compile-time, per slice: the arm64 half
-    /// of the universal binary says yes, the x86_64 half says no.
-    static let supportsLocalModels: Bool = {
+    /// True on Apple Silicon (arm64), false on Intel (x86_64). Gates Core ML /
+    /// FluidAudio features: Parakeet, Nemotron live transcription, and local
+    /// VBx speaker diarization.
+    static let supportsAppleSiliconModels: Bool = {
         #if arch(arm64)
         return true
         #else
         return false
         #endif
     }()
+
+    /// Compatibility alias for Apple Silicon Core ML capabilities.
+    static var supportsLocalModels: Bool { supportsAppleSiliconModels }
+
+    /// Whether at least one local transcription engine (Whisper or GigaAM) can
+    /// run on this architecture.
+    static let supportsAnyLocalEngine = true
+
+    /// Whether a specific local transcription engine can run on this slice.
+    static func supportsLocalEngine(
+        _ engine: String,
+        appleSilicon: Bool = supportsAppleSiliconModels
+    ) -> Bool {
+        switch engine {
+        case "whisper", "gigaam": return true
+        case "parakeet": return appleSilicon
+        default: return false
+        }
+    }
+
+    /// Default local engine when none is configured or when a synced config
+    /// asks for an Apple-Silicon-only engine on an Intel Mac.
+    static func defaultLocalEngine(
+        appleSilicon: Bool = supportsAppleSiliconModels
+    ) -> String {
+        appleSilicon ? "parakeet" : "whisper"
+    }
+
+    /// Resolve a configured local engine to one this architecture can run.
+    static func resolvedLocalEngine(
+        _ configured: String,
+        appleSilicon: Bool = supportsAppleSiliconModels
+    ) -> String {
+        supportsLocalEngine(configured, appleSilicon: appleSilicon)
+            ? configured
+            : defaultLocalEngine(appleSilicon: appleSilicon)
+    }
 }

@@ -71,15 +71,29 @@ struct ModelStorage {
     /// listed only when its files exist: a version nobody chose and nobody
     /// downloaded is not news, but half a gigabyte left behind by a version
     /// somebody has since changed away from is exactly what this list is for.
-    func all(configured: AsrModelVersion = ParakeetEngine.configuredVersion()) -> [Model] {
-        var models = [parakeet(version: configured)]
-        for version in [AsrModelVersion.v3, .v2] where version != configured {
-            let other = parakeet(version: version)
-            if other.isDownloaded { models.append(other) }
+    func all(
+        configured: AsrModelVersion = ParakeetEngine.configuredVersion(),
+        appleSilicon: Bool = Platform.supportsAppleSiliconModels
+    ) -> [Model] {
+        var models: [Model] = []
+        if appleSilicon {
+            models.append(parakeet(version: configured))
+            for version in [AsrModelVersion.v3, .v2] where version != configured {
+                let other = parakeet(version: version)
+                if other.isDownloaded { models.append(other) }
+            }
+        } else {
+            for version in [AsrModelVersion.v3, .v2] {
+                let existing = parakeet(version: version)
+                if existing.isDownloaded { models.append(existing) }
+            }
         }
         models.append(whisperModel())
         models.append(gigaAMModel())
-        models.append(liveModel())
+        let live = liveModel()
+        if appleSilicon || live.isDownloaded {
+            models.append(live)
+        }
         return models
     }
 

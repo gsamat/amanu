@@ -19,6 +19,7 @@ struct TranscriptionInputs {
     let audio: URL
     let meta: SessionMeta
     let engine: TranscriptionEngine
+    var diarizer: DiarizationEngine?
 
     func segments() async throws -> [Transcript.Segment] {
         switch engine.input {
@@ -187,14 +188,24 @@ struct TranscriptionInputs {
                 log("could not transcribe \(track.file): \(error)")
                 throw error
             }
+            var labels: [String]?
+            if track.speaker == "them", !segments.isEmpty, let diarizer {
+                let voices = await diarizer.voices(in: file)
+                if !voices.isEmpty {
+                    labels = DiarizationAlignment.labels(
+                        for: segments, voices: voices, side: track.speaker)
+                    log("local diarization heard \(Set(voices.map(\.id)).count) "
+                        + "voice(s) on \(track.file)")
+                }
+            }
             if let temporary { try? FileManager.default.removeItem(at: temporary) }
             let offset = TimeInterval(track.offsetMs) / 1000
-            merged += segments.map {
+            merged += segments.enumerated().map { index, segment in
                 Transcript.Segment(
-                    speaker: track.speaker,
-                    start_ms: Int(($0.start + offset) * 1000),
-                    end_ms: Int(($0.end + offset) * 1000),
-                    text: $0.text
+                    speaker: labels?[index] ?? track.speaker,
+                    start_ms: Int((segment.start + offset) * 1000),
+                    end_ms: Int((segment.end + offset) * 1000),
+                    text: segment.text
                 )
             }
         }
