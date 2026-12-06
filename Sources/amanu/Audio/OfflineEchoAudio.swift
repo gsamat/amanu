@@ -152,9 +152,9 @@ enum OfflineEchoAudio {
         }
     }
 
-    /// A bounded first pass retains the model-free path only when the decoded
-    /// reference is completely absent. It intentionally uses the same Reader
-    /// and exact-zero rule as processing and preservation.
+    /// A bounded first pass retains the model-free path when the decoded
+    /// reference stays below the noise floor. It intentionally uses the same
+    /// Reader and threshold as processing and preservation.
     private static func containsReferenceActivity(_ source: Source) throws -> Bool {
         let reader = try Reader(source)
         let window = 15 * 16_000
@@ -166,7 +166,9 @@ enum OfflineEchoAudio {
                 let samples = try reader.read(
                     at: position + Int64(offset),
                     count: frames)
-                if samples.contains(where: { $0 != 0 }) { return true }
+                if samples.contains(where: { abs($0) >= EchoCanceller.referenceNoiseFloor }) {
+                    return true
+                }
             }
         }
         return false

@@ -11,7 +11,7 @@ protocol EchoCancellationBackend: AnyObject {
 enum LocalVQEAssets {
     static let modelName = "localvqe-v1.4-aec-200K-f32.gguf"
     static let modelSHA256 = "b6e43138588a83bfe903ab5e143b4020b91c1e1629f5a575ac5855ff0003c731"
-    static let processorVersion = "localvqe-v1.4-aec-200k-f32-amanu-v3"
+    static let processorVersion = "localvqe-v1.4-aec-200k-f32-amanu-v4"
 
     struct URLs {
         let library: URL
@@ -218,6 +218,21 @@ final class EchoCanceller {
     static let sampleRate = 16_000
     static let frameSize = 256
     static let referenceHangoverSamples = sampleRate
+    /// Minimum peak amplitude for a reference hop to count as playback
+    /// (−60 dBFS). Digital near-silence in `system.caf` otherwise trips
+    /// LocalVQE's relative delay estimator during the first seconds and locks
+    /// a bogus delay for the rest of the meeting.
+    static let referenceNoiseFloor: Float = 0.001
+
+    /// Replaces a reference hop whose peak stays below `referenceNoiseFloor`
+    /// with exact zeroes. Active hops are returned unchanged so quiet samples
+    /// inside real speech are not distorted.
+    static func gatedReference(_ reference: [Float]) -> [Float] {
+        guard reference.contains(where: { abs($0) >= referenceNoiseFloor }) else {
+            return [Float](repeating: 0, count: reference.count)
+        }
+        return reference
+    }
 
     private enum Preservation {
         case none
@@ -269,12 +284,14 @@ final class EchoCanceller {
                 reference: reference.count)
         }
 
-        let candidate = try backend.process(microphone: microphone, reference: reference)
+        let effectiveReference = Self.gatedReference(reference)
+        let candidate = try backend.process(
+            microphone: microphone, reference: effectiveReference)
         let previous = pending
         pending = Pending(
             microphone: microphone,
             preservation: preservation(
-                for: reference, forceOriginal: preserveOriginal))
+                for: effectiveReference, forceOriginal: preserveOriginal))
         guard let previous else { return nil }
         return select(candidate: candidate, pending: previous)
     }

@@ -244,6 +244,31 @@ struct OfflineEchoAudioTests {
         #expect(try read(result.microphone) == storedMicrophone)
     }
 
+    @Test("Sub--60 dBFS digital noise in the reference avoids loading the model")
+    func nearSilentReferenceAvoidsModel() throws {
+        struct UnexpectedModelLoad: Error {}
+
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("audio.caf")
+        let microphone = (0..<20_000).map { Float(sin(Double($0) * 0.03)) * 0.1 }
+        // 0.0003 (~-70 dBFS) survives 16-bit PCM quantization yet stays below
+        // EchoCanceller.referenceNoiseFloor (-60 dBFS).
+        let nearSilence = (0..<microphone.count).map { Float($0 % 2 == 0 ? 0.0003 : -0.0003) }
+        try write(source, channels: [microphone, nearSilence])
+        let storedMicrophone = try read(source)
+
+        let result = try OfflineEchoAudio.prepare(
+            microphone: .init(url: source),
+            system: .init(url: source, channel: 1),
+            in: dir
+        ) {
+            throw UnexpectedModelLoad()
+        }
+
+        #expect(try read(result.microphone) == storedMicrophone)
+    }
+
     @Test("Bounded-memory windows do not insert samples into the stateful processor stream")
     func continuousSamplesAcrossWindows() throws {
         let dir = try folder()

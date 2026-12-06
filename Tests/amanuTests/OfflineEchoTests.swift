@@ -67,6 +67,34 @@ struct OfflineEchoTests {
         #expect(try canceller.finish() == following)
     }
 
+    @Test("Sub--60 dBFS digital reference noise is gated to exact zero before the backend")
+    func gatesNearSilentReference() throws {
+        final class RecordingBackend: EchoCancellationBackend {
+            let sampleRate = 16_000
+            let hopSize = 256
+            var seenReferences: [[Float]] = []
+
+            func process(microphone: [Float], reference: [Float]) throws -> [Float] {
+                seenReferences.append(reference)
+                return [Float](repeating: 0, count: hopSize)
+            }
+        }
+
+        let backend = RecordingBackend()
+        let canceller = try EchoCanceller(backend: backend)
+        let local = signal(seed: 54, count: 256)
+        let nearSilence = (0..<256).map { i in Float(i % 2 == 0 ? 1e-6 : -0.0005) }
+        let active = [Float](repeating: 0.05, count: 256)
+
+        #expect(try canceller.process(microphone: local, reference: nearSilence) == nil)
+        #expect(try canceller.process(microphone: local, reference: active) == local)
+        _ = try canceller.finish()
+
+        #expect(backend.seenReferences.count == 3)
+        #expect(backend.seenReferences[0].allSatisfy { $0 == 0 })
+        #expect(backend.seenReferences[1] == active)
+    }
+
     @Test("Delayed echo stays suppressed for one second after reference stops, then quiet local speech is exact")
     func referenceHangover() throws {
         let canceller = try EchoCanceller(backend: DelayedSilenceBackend())
