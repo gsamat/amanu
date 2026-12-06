@@ -334,7 +334,8 @@ final class AppController {
     /// App Nap throttles timers, network and IPC for an app nobody is looking
     /// at — which is amanu's normal condition and exactly when it must not be
     /// slow. A recorder that answers a request three seconds late has already
-    /// missed the beginning of the meeting.
+    /// missed the beginning of the meeting. It lets the Mac idle-sleep: keeping
+    /// it awake is the recording's and the queue's business, not the waiting's.
     private var awake: NSObjectProtocol?
     /// Held only while recording: the Mac may sleep between meetings, but not
     /// in the middle of one.
@@ -428,7 +429,7 @@ final class AppController {
         }
 
         awake = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiated, .suddenTerminationDisabled, .automaticTerminationDisabled],
+            options: Wakefulness.lifetime,
             reason: "amanu watches for meetings and answers its command line")
 
         offerSetup()
@@ -798,13 +799,13 @@ final class AppController {
             // new to say the second time.
             notifyUser(
                 title: localised("amanu — recording failed", "amanu — не удалось начать запись"),
-                body: "\(error)",
+                body: (error as? RecordingSession.StartFailure)?.bannerBody ?? "\(error)",
                 replacing: Self.startFailedBanner)
             return false
         }
 
         recordingActivity = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiated, .idleSystemSleepDisabled],
+            options: Wakefulness.recording,
             reason: "amanu is recording a meeting")
 
         guard let newSession = session else { return true }

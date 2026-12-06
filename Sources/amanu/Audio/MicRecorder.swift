@@ -5,6 +5,7 @@
 // SDK rather than races here — the state genuinely shared across threads is
 // the locked LockedState below.
 @preconcurrency import AVFoundation
+import AmanuObjC
 import Foundation
 import os.lock
 
@@ -528,8 +529,10 @@ final class MicRecorder: @unchecked Sendable {
             }
 
             if voice {
-                candidate.connect(candidate.mainMixerNode, to: candidate.outputNode, format: monoFormat)
-                installVoiceTap(on: input, format: monoFormat, reusingFile: existing != nil)
+                try Self.guarded {
+                    candidate.connect(candidate.mainMixerNode, to: candidate.outputNode, format: monoFormat)
+                }
+                try installVoiceTap(on: input, format: monoFormat, reusingFile: existing != nil)
             } else {
                 try installRawTap(on: input, inputFormat: inputFormat, monoFormat: monoFormat)
             }
@@ -554,9 +557,13 @@ final class MicRecorder: @unchecked Sendable {
                 }
             }
 
-            candidate.prepare()
             do {
-                try candidate.start()
+                var startError: Error?
+                try Self.guarded {
+                    candidate.prepare()
+                    do { try candidate.start() } catch { startError = error }
+                }
+                if let startError { throw startError }
             } catch {
                 input.removeTap(onBus: 0)
                 if existing == nil, isCurrent() { file = nil }
@@ -608,32 +615,34 @@ final class MicRecorder: @unchecked Sendable {
     /// path exists to prevent.
     private func installVoiceTap(
         on input: AVAudioInputNode, format: AVAudioFormat, reusingFile: Bool
-    ) {
+    ) throws {
         let checkFrames = Int(format.sampleRate * (reusingFile ? 3 : 1))
         let liveness = LivenessState()
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
-            guard let self, let writer = self.writer else { return }
-            if self.firstBufferAt == nil { self.firstBufferAt = Date() }
-            self.lastBufferAt = Date()
+        try Self.guarded {
+            input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
+                guard let self, let writer = self.writer else { return }
+                if self.firstBufferAt == nil { self.firstBufferAt = Date() }
+                self.lastBufferAt = Date()
 
-            if !liveness.settled {
-                let frames = Int(buffer.frameLength)
-                if let data = buffer.floatChannelData?[0] {
-                    for i in 0..<frames {
-                        liveness.peak = max(liveness.peak, abs(data[i]))
+                if !liveness.settled {
+                    let frames = Int(buffer.frameLength)
+                    if let data = buffer.floatChannelData?[0] {
+                        for i in 0..<frames {
+                            liveness.peak = max(liveness.peak, abs(data[i]))
+                        }
+                    }
+                    liveness.frames += frames
+                    if liveness.frames >= checkFrames {
+                        liveness.settled = true
+                        if liveness.peak == 0 {
+                            DispatchQueue.main.async { self.fallBackToRaw() }
+                            return
+                        }
                     }
                 }
-                liveness.frames += frames
-                if liveness.frames >= checkFrames {
-                    liveness.settled = true
-                    if liveness.peak == 0 {
-                        DispatchQueue.main.async { self.fallBackToRaw() }
-                        return
-                    }
-                }
+
+                self.writeTracked(buffer, to: writer)
             }
-
-            self.writeTracked(buffer, to: writer)
         }
     }
 
@@ -668,34 +677,63 @@ final class MicRecorder: @unchecked Sendable {
         inputFormat: AVAudioFormat,
         monoFormat: AVAudioFormat
     ) throws {
-        guard let converter = AVAudioConverter(from: inputFormat, to: monoFormat) else {
+        guard let converter = Self.downmixConverter(from: inputFormat, to: monoFormat) else {
             throw RecorderError.formatUnsupported(inputFormat)
         }
         let sameRate = inputFormat.sampleRate == monoFormat.sampleRate
         let ratio = monoFormat.sampleRate / inputFormat.sampleRate
-        input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
-            guard let self, let writer = self.writer else { return }
-            if self.firstBufferAt == nil { self.firstBufferAt = Date() }
-            self.lastBufferAt = Date()
-            let capacity = AVAudioFrameCount(Double(buffer.frameCapacity) * ratio) + 64
-            guard let mono = AVAudioPCMBuffer(
-                pcmFormat: monoFormat,
-                frameCapacity: capacity
-            ) else { return }
-            do {
-                if sameRate {
-                    try converter.convert(to: mono, from: buffer)
-                } else {
-                    // Post-reconfigure the device can come back at a new rate;
-                    // the one-shot convert only handles equal rates.
-                    try Self.convertResampling(buffer, to: mono, using: converter)
+        try Self.guarded {
+            input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
+                guard let self, let writer = self.writer else { return }
+                if self.firstBufferAt == nil { self.firstBufferAt = Date() }
+                self.lastBufferAt = Date()
+                let capacity = AVAudioFrameCount(Double(buffer.frameCapacity) * ratio) + 64
+                guard let mono = AVAudioPCMBuffer(
+                    pcmFormat: monoFormat,
+                    frameCapacity: capacity
+                ) else { return }
+                do {
+                    if sameRate {
+                        try converter.convert(to: mono, from: buffer)
+                    } else {
+                        // Post-reconfigure the device can come back at a new rate;
+                        // the one-shot convert only handles equal rates.
+                        try Self.convertResampling(buffer, to: mono, using: converter)
+                    }
+                } catch {
+                    FileHandle.standardError.write(Data("mic downmix failed: \(error)\n".utf8))
+                    return
                 }
-            } catch {
-                FileHandle.standardError.write(Data("mic downmix failed: \(error)\n".utf8))
-                return
+                self.writeTracked(mono, to: writer)
             }
-            self.writeTracked(mono, to: writer)
         }
+    }
+
+    /// The converter the raw tap folds the device's channels into mono with.
+    ///
+    /// Multichannel audio interfaces (such as an RME Babyface) present every
+    /// input with a discrete channel layout; `AVAudioConverter` maps no input
+    /// channel to mono (`channelMap == [-1]`) and writes digital zeros. Mapping
+    /// input 1 keeps the primary preamp channel.
+    static func downmixConverter(
+        from inputFormat: AVAudioFormat, to monoFormat: AVAudioFormat
+    ) -> AVAudioConverter? {
+        guard let converter = AVAudioConverter(from: inputFormat, to: monoFormat) else {
+            return nil
+        }
+        if monoFormat.channelCount == 1,
+           !converter.channelMap.isEmpty,
+           converter.channelMap.allSatisfy({ $0.intValue < 0 }) {
+            converter.channelMap = [0]
+        }
+        return converter
+    }
+
+    /// Run an AVFAudio call that reports failure by raising an Objective-C
+    /// exception, and turn the exception into a thrown error so Swift `catch`
+    /// blocks and `RecordingSession` cleanup still run.
+    static func guarded(_ body: () -> Void) throws {
+        try AmanuObjCExceptionCatcher.catching(body)
     }
 
     /// Feed `buffer` through `converter` exactly once, for the rate-mismatched
