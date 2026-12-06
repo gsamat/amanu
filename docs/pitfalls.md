@@ -511,3 +511,19 @@ versioned full package and is unaffected by installer naming.
 refuses missing referenced files; `Windows packaging metadata` tests this on Windows.
 The original Windows 0.6.4 assets remain immutable. Its corrected installer
 inventory was added as `assets.versioned.stable.json` with a separate checksum.
+
+## Signing without a timestamp can pass local checks and fail notarization
+
+During the 0.6.5 release, the dry run was accepted, but the publication build
+was rejected because `liblocalvqe.dylib` and `CTranscribe.framework` lacked
+secure timestamps in both architecture slices. The Makefile's fallback to
+`--timestamp=none` allowed the build and local signature checks to succeed.
+Check `codesign -dvvv` for `Timestamp=` on every nested binary before sending
+the DMG to Apple; checking the outer app alone misses this failure.
+
+Repair an unpublished build by signing the affected nested libraries with
+`--timestamp`, then signing the outer app again with its original identifier,
+entitlements and hardened runtime. Rebuild and sign the DMG and require an
+accepted notarization before publishing. Do not rebuild an already published
+asset. Retrieve `notarytool log` for the submission to identify the exact
+components instead of repeating the entire build without a diagnosis.

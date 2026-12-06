@@ -1,5 +1,12 @@
 # Amanu agent instructions
 
+## Microsoft account and formal representation
+
+- All formal dealings with Microsoft are handled by Fedor Borshchev (Фёдор Борщёв) on behalf of Fands Software LLC. Use Fedor as the seller contact, company approver, and formal representative in Microsoft Store, Partner Center, Azure/signing, and related registrations and correspondence.
+- Use the Microsoft account and contact email `fedor.ms@fans.dev` in Chrome profile `_work`.
+- Do not enter Samat Galimov or `s@samat.me` as the formal Microsoft contact or representative. If a required personal detail for Fedor is unknown, obtain it rather than substituting Samat's details.
+- Keep the company's legal name, company address, and verified company phone as company details. This representation rule does not change source-code authorship or copyright notices.
+
 ## Windows release source
 
 - The current Windows app and release scripts live on `origin/codex/ready-0.6.3`, including the versioned installer implementation merged in PR #29. The branch name reflects its origin, not the version of the next release.

@@ -1,6 +1,7 @@
 .DS_Store
 .build/
 .claude/
+.local-tools/
 .superpowers/
 dist/
 .env.asc

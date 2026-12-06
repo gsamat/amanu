@@ -24,14 +24,21 @@ def convert(source: str) -> str:
     out: list[str] = []
     in_list = False
     paragraph: list[str] = []
+    bullet: list[str] = []
 
     def flush_paragraph() -> None:
         if paragraph:
             out.append(f"<p>{inline(' '.join(paragraph))}</p>")
             paragraph.clear()
 
+    def flush_bullet() -> None:
+        if bullet:
+            out.append(f"<li>{inline(' '.join(bullet))}</li>")
+            bullet.clear()
+
     def close_list() -> None:
         nonlocal in_list
+        flush_bullet()
         if in_list:
             out.append("</ul>")
             in_list = False
@@ -50,10 +57,11 @@ def convert(source: str) -> str:
             out.append(f"<{tag}>{inline(line.lstrip('#').strip())}</{tag}>")
         elif line.startswith(("- ", "* ")):
             flush_paragraph()
+            flush_bullet()
             if not in_list:
                 out.append("<ul>")
                 in_list = True
-            out.append(f"<li>{inline(line[2:].strip())}</li>")
+            bullet.append(line[2:].strip())
         elif line.startswith("    ") or line.startswith("\t") or line.startswith("```"):
             raise SystemExit(
                 f"notes-to-html: code blocks are not supported, and this line "
@@ -61,14 +69,18 @@ def convert(source: str) -> str:
             )
         else:
             if in_list:
-                # A continuation line under a bullet, indented away by rstrip.
-                out[-1] = out[-1][: -len("</li>")] + " " + inline(line.strip()) + "</li>"
+                # Continuation lines join before inline formatting so **bold**
+                # wrapping across lines still renders cleanly.
+                bullet.append(line.strip())
             else:
                 paragraph.append(line.strip())
 
     flush_paragraph()
     close_list()
-    return "\n".join(out)
+    rendered = "\n".join(out)
+    if "**" in rendered:
+        raise SystemExit("notes-to-html: unmatched '**' survived into rendered HTML")
+    return rendered
 
 
 if __name__ == "__main__":

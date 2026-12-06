@@ -175,27 +175,23 @@ app: build $(ICON)
 	@# Innermost first. codesign seals what it finds, so anything signed after
 	@# the app that contains it invalidates the app's own seal — and the failure
 	@# shows up as a Gatekeeper rejection on someone else's Mac, not here.
-	@for nested in \
+	@# Only ad-hoc (`-`) local builds skip the secure timestamp; real signing
+	@# identities must fail loudly instead of producing an unnotarizable bundle.
+	@ts_flag="--timestamp"; [ "$(SIGN_ID)" = "-" ] && ts_flag="--timestamp=none"; \
+	for nested in \
 		$(APP)/Contents/Frameworks/liblocalvqe.dylib \
 		$(APP)/Contents/Frameworks/whisper.framework \
 		$(APP)/Contents/Frameworks/CTranscribe.framework \
 		$(APP)/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate \
 		$(APP)/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app \
 		$(APP)/Contents/Frameworks/Sparkle.framework ; do \
-		codesign --force --sign "$(SIGN_ID)" --options runtime --timestamp "$$nested" \
-			2>/dev/null \
-		|| codesign --force --sign "$(SIGN_ID)" --options runtime --timestamp=none "$$nested" ; \
-	done
-	@codesign --force --sign "$(SIGN_ID)" \
+		codesign --force --sign "$(SIGN_ID)" --options runtime "$$ts_flag" "$$nested" ; \
+	done ; \
+	codesign --force --sign "$(SIGN_ID)" \
 		--identifier me.samat.amanu \
 		--options runtime \
 		--entitlements Packaging/Amanu.entitlements \
-		--timestamp $(APP) 2>/dev/null \
-	|| codesign --force --sign "$(SIGN_ID)" \
-		--identifier me.samat.amanu \
-		--options runtime \
-		--entitlements Packaging/Amanu.entitlements \
-		--timestamp=none $(APP)
+		"$$ts_flag" $(APP)
 	@codesign --verify --strict --verbose=2 $(APP)
 	@# A missing slice is invisible until someone on the wrong Mac opens the
 	@# disk image, so fail here instead.

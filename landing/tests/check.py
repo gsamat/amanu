@@ -422,7 +422,7 @@ def main():
                     bool(matcher.search(header)) is expected,
                 )
     root_location = re.search(
-        r"location\s*=\s*/\s*\{(.*?)\n\s*\}\s*\n\s*location\s+/",
+        r"location\s*=\s*/\s*\{(.*?)\n    \}",
         nginx,
         re.S,
     )

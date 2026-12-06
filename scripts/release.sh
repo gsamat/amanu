@@ -119,6 +119,20 @@ grep -q 'me.samat.amanu' <<<"$REQUIREMENT" \
 # The hardened runtime is not optional: without it the notary service rejects
 # the submission, and it does so after the upload rather than before it.
 grep -q 'flags=.*runtime' <<<"$DETAILS" || die "hardened runtime missing"
+# Apple's notary service requires a secure timestamp on the outer bundle AND on
+# every nested Mach-O / framework; checking only the outer app missed this in 0.6.5.
+for target in \
+    .build/Amanu.app \
+    .build/Amanu.app/Contents/Frameworks/liblocalvqe.dylib \
+    .build/Amanu.app/Contents/Frameworks/whisper.framework \
+    .build/Amanu.app/Contents/Frameworks/CTranscribe.framework \
+    .build/Amanu.app/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate \
+    .build/Amanu.app/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app \
+    .build/Amanu.app/Contents/Frameworks/Sparkle.framework ; do
+    TARGET_DETAILS=$(codesign -dvvv "$target" 2>&1)
+    grep -q '^Timestamp=' <<<"$TARGET_DETAILS" \
+        || die "secure timestamp missing on $target"
+done
 
 step "4/8  building the disk image"
 rm -rf dist/stage "$DMG"
