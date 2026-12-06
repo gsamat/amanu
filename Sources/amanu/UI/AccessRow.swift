@@ -101,6 +101,11 @@ final class AccessRow: NSView, LayerTinted {
 
     @objc private func act() { onAct?() }
 
+    func show(_ popover: NSPopover) {
+        guard button.window != nil else { return }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
     /// Say that something is happening, so a button that takes a second
     /// doesn't look like a button that did nothing.
     func working(_ message: String) {

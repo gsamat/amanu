@@ -25,8 +25,20 @@ final class CalendarWatcher {
         let looksLikeCall: Bool
     }
 
-    private let store = EKEventStore()
-    private(set) var authorized = false
+    private let store: EKEventStore
+    private(set) var authorized: Bool
+
+    init(store: EKEventStore = EKEventStore(), authorized: Bool = false) {
+        self.store = store
+        self.authorized = authorized
+    }
+
+    /// Record a grant made elsewhere in this process (such as the Setup or
+    /// Settings window), since EventKit's cached `authorizationStatus` stays
+    /// `notDetermined` until relaunch.
+    func markAuthorized() {
+        authorized = true
+    }
 
     /// Ask once, at startup, and only when the calendar trigger is enabled.
     /// Denial is not an error: the mic trigger carries on alone.
@@ -70,8 +82,14 @@ final class CalendarWatcher {
     // MARK: -
 
     private func meetings(around date: Date, slack: TimeInterval) -> [Meeting] {
+        if !authorized, EKEventStore.authorizationStatus(for: .event) == .fullAccess {
+            authorized = true
+        }
         guard authorized else { return [] }
-        let calendars = store.calendars(for: .event)
+        let excluded = Config.excludedCalendarIDs()
+        let calendars = store.calendars(for: .event).filter {
+            !excluded.contains($0.calendarIdentifier)
+        }
         guard !calendars.isEmpty else { return [] }
 
         let predicate = store.predicateForEvents(

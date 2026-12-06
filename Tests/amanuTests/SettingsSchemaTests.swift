@@ -217,6 +217,8 @@ struct SettingsSchemaTests {
             .filter(\.askedInSetup)
             .map { $0.path.joined(separator: ".") })
         #expect(held == [
+            // The calendar picker under Access.
+            "excluded_calendar_ids",
             // The switch at the foot of the form.
             "auto_record.enabled",
             // Both transcription switches off.

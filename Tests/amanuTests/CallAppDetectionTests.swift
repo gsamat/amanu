@@ -33,6 +33,102 @@ struct CallAppDetectionTests {
         #expect(result.families == ["us.zoom.xos"])
     }
 
+    @Test("An iPhone call on the Mac is detected through Apple's audio service",
+          arguments: ["com.apple.avconferenced", ""])
+    func relayedPhoneCallCounts(bundleID: String) {
+        let processes = [
+            process(bundleID, name: "avconferenced", object: 1, input: true, output: true),
+            process("com.spotify.client", name: "Spotify", object: 2, output: true),
+        ]
+        let result = MicActivityMonitor.evaluate(
+            processes: processes, callApps: MicActivityMonitor.defaultCallApps)
+
+        #expect(result.active)
+        #expect(result.names == ["avconferenced"])
+        #expect(result.families == [bundleID.isEmpty ? "avconferenced" : "com.apple.avconferenced"])
+        #expect(AudioProcesses.matching(families: result.families, in: processes)
+            .map(\.object) == [1])
+    }
+
+    @Test("The Phone app starts recording when it owns the microphone")
+    func phoneAppCounts() {
+        let result = MicActivityMonitor.evaluate(
+            processes: [process("com.apple.mobilephone", name: "Phone", input: true)],
+            callApps: MicActivityMonitor.defaultCallApps)
+
+        #expect(result.active)
+        #expect(result.families == ["com.apple.mobilephone"])
+    }
+
+    @Test("An idle or output-only Apple call service does not start recording",
+          arguments: [false, true])
+    func idleCallServiceDoesNotCount(output: Bool) {
+        let result = MicActivityMonitor.evaluate(
+            processes: [process("com.apple.avconferenced", name: "avconferenced", output: output)],
+            callApps: MicActivityMonitor.defaultCallApps)
+
+        #expect(!result.active)
+        #expect(result.families.isEmpty)
+    }
+
+    @Test("The Apple call service respects a custom call list and exclusions",
+          arguments: ["com.apple.avconferenced", "avconferenced"])
+    func callServiceCanBeExcluded(entry: String) {
+        let processes = [process("com.apple.avconferenced", name: "avconferenced", input: true)]
+        #expect(!MicActivityMonitor.evaluate(processes: processes, callApps: callApps).active)
+        #expect(!MicActivityMonitor.evaluate(
+            processes: processes, callApps: MicActivityMonitor.defaultCallApps,
+            ignoring: [entry]).active)
+    }
+
+    @MainActor
+    @Test("An iPhone call starts after the delay and ends when Apple's service releases the mic")
+    func relayedCallStartsAndStopsRecording() {
+        var settings = Config.AutoRecordSettings()
+        settings.calendar = false
+        settings.startDelay = 10
+        settings.stopDelay = 15
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        var input = true
+        var session: FakeAutoSession?
+        var starts: [RecordingSession.Trigger] = []
+        var stops: [String] = []
+        var capturedFamilies: [String] = []
+        let controller = AutoRecordController(
+            settings: settings, calendar: nil, loadSettings: { settings },
+            checkMic: { settings in
+                MicActivityMonitor.evaluate(
+                    processes: [process("com.apple.avconferenced", name: "avconferenced",
+                                        input: input, output: input)],
+                    callApps: settings.callApps)
+            },
+            now: { now })
+        controller.currentSession = { session }
+        controller.startRecording = { trigger, context in
+            starts.append(trigger)
+            capturedFamilies = context.appFamilies
+            session = FakeAutoSession(startedAt: now, trigger: trigger)
+            return true
+        }
+        controller.stopRecording = { reason in stops.append(reason); session = nil }
+
+        controller.tick()
+        #expect(starts.isEmpty)
+        now.addTimeInterval(10)
+        controller.tick()
+        #expect(starts == [.micActivity])
+        #expect(capturedFamilies == ["com.apple.avconferenced"])
+
+        now.addTimeInterval(60)
+        controller.tick()
+        input = false
+        controller.tick()
+        #expect(stops.isEmpty)
+        now.addTimeInterval(16)
+        controller.tick()
+        #expect(stops == ["call-ended"])
+    }
+
     /// These are defaults rather than setup advice: without their bundle-id
     /// family, a call in one of these apps or browsers never starts a recording.
     @Test("Popular call apps and browsers start automatic recording", arguments: [

@@ -67,10 +67,10 @@ enum SetupPermissions {
     /// "allowed", and the same process goes on reporting `notDetermined` until
     /// it is launched again. The request's own answer is the only fresh one
     /// there is, which is what `CalendarWatcher` has always relied on.
-    static func requestCalendar() async -> State {
+    static func requestCalendar(using store: EKEventStore = EKEventStore()) async -> State {
         guard calendar() == .notAsked else { return calendar() }
-        let store = EKEventStore()
         let granted = (try? await store.requestFullAccessToEvents()) ?? false
+        ThisTurn.forget()
         return granted ? .granted : calendar()
     }
 

@@ -61,6 +61,12 @@ enum MicActivityMonitor {
         "jp.naver.line.mac",
         "com.tencent.xinWeChat",
         "com.apple.FaceTime",
+        // Calls relayed from iPhone can hold the mic in Apple's shared audio
+        // service instead of the visible FaceTime or Phone app. Following the
+        // service also points the far-end tap at the process playing the call.
+        "com.apple.mobilephone",
+        "com.apple.avconferenced",
+        "avconferenced",  // Executable-name fallback when Core Audio omits its bundle id.
         "com.hnc.Discord",
 
         // Browsers. Web meeting apps and installed PWAs inherit one of these
