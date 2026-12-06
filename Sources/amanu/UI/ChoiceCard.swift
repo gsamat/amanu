@@ -22,6 +22,7 @@ final class ChoiceCard: NSView, LayerTinted {
     private let titleLabel: NSTextField
     private let statusLabel = NSTextField(labelWithString: "")
     private var linkButton: NSButton?
+    private var changeKeyButton: NSButton?
     private var selected = false
 
     /// What the machine last said about this card. Set through `report`,
@@ -118,7 +119,11 @@ final class ChoiceCard: NSView, LayerTinted {
         statusLabel.lineBreakMode = .byTruncatingMiddle
         statusLabel.isHidden = true
 
-        linkButton = accessories.compactMap { $0 as? NSButton }.last { $0.bezelStyle == .inline }
+        linkButton = accessories.compactMap { $0 as? NSButton }.last { button in
+            button.bezelStyle == .inline && !Self.isChangeKey(button)
+        }
+        changeKeyButton = accessories.compactMap { $0 as? NSButton }.first { Self.isChangeKey($0) }
+        changeKeyButton?.isHidden = true
 
         wantsLayer = true
         layer?.cornerRadius = SetupLayout.corner
@@ -169,6 +174,14 @@ final class ChoiceCard: NSView, LayerTinted {
 
     /// The install link only belongs on a card for something that isn't here.
     func showLink(_ show: Bool) { linkButton?.isHidden = !show }
+
+    /// The opposite of the signup link: a saved key is what makes replacement
+    /// possible, and hiding the link must not hide this control with it.
+    func showChangeKey(_ show: Bool) { changeKeyButton?.isHidden = !show }
+
+    private static func isChangeKey(_ button: NSButton) -> Bool {
+        button.identifier?.rawValue.hasPrefix("change-key.") == true
+    }
 
     /// `hitTest` is asked in the *superview's* coordinates, so the test has to
     /// be against `frame`. Against `bounds` it silently answers "not mine" for
