@@ -7,6 +7,8 @@ final class RecordingMetersView: NSView {
     private static let rowSpacing: CGFloat = 38
     private let micName = localised("Microphone", "Микрофон")
     private let systemName = localised("Other side", "Собеседник")
+    private let offLabel = localised("Off", "Выкл.")
+    private var isActive = false
     private var mic = AudioMeterReading()
     private var system = AudioMeterReading()
 
@@ -31,6 +33,7 @@ final class RecordingMetersView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func update(mic micPeak: Float?, system systemPeak: Float?) {
+        guard isActive else { return }
         let now = ContinuousClock.now
         let previous = (mic.level, mic.heldLevel, system.level, system.heldLevel)
         mic.update(peak: micPeak, at: now)
@@ -40,9 +43,13 @@ final class RecordingMetersView: NSView {
         }
     }
 
-    func reset() {
-        mic = AudioMeterReading()
-        system = AudioMeterReading()
+    func setActive(_ active: Bool) {
+        guard isActive != active else { return }
+        isActive = active
+        if !active {
+            mic = AudioMeterReading()
+            system = AudioMeterReading()
+        }
         needsDisplay = true
     }
 
@@ -70,7 +77,8 @@ final class RecordingMetersView: NSView {
 
     private func drawTrack(_ name: String, reading: AudioMeterReading, barY: CGFloat) {
         drawText(name, x: 0, y: barY + 13, anchor: 0,
-                 font: .systemFont(ofSize: 12, weight: .medium), color: .labelColor)
+                 font: .systemFont(ofSize: 12, weight: .medium),
+                 color: isActive ? .labelColor : .secondaryLabelColor)
         drawText(readout(reading.level), x: bounds.width, y: barY + 13, anchor: 1,
                  font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular),
                  color: .secondaryLabelColor)
@@ -105,6 +113,7 @@ final class RecordingMetersView: NSView {
     }
 
     private func readout(_ level: Double) -> String {
+        guard isActive else { return offLabel }
         let value = level <= AudioMeterReading.minimum ? "≤ −48" : String(Int(level.rounded()))
         return value + localised(" dBFS", " дБFS")
     }

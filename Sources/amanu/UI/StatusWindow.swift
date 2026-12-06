@@ -60,7 +60,7 @@ final class StatusWindow {
     /// and goes — the transcription line, the line saying why it is not
     /// recording, the live section — so the height it actually needs is
     /// measured; see `fittingHeight`.
-    private static let compactSize = NSSize(width: 320, height: 210)
+    private static let compactSize = NSSize(width: 320, height: 312)
     private static let expandedHeight: CGFloat = 460
     private var liveTextVisible = false
     private var heightBeforeLive: CGFloat?
@@ -103,7 +103,6 @@ final class StatusWindow {
         configProblemLabel.textColor = .systemOrange
         configProblemLabel.lineBreakMode = .byTruncatingTail
         configProblemLabel.isHidden = true
-        audioMeters.isHidden = true
 
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.translatesAutoresizingMaskIntoConstraints = false
@@ -261,9 +260,8 @@ final class StatusWindow {
         // The autosaved frame remembers whatever height the window last had —
         // including the tall one it takes while a live transcript is running.
         // Idle, it opens compact again; the position is still remembered.
-        if panel.frame.height > Self.compactSize.height {
-            resize(to: Self.compactSize.height)
-        }
+        let compactFrame = panel.frameRect(forContentRect: NSRect(origin: .zero, size: Self.compactSize))
+        resize(to: compactFrame.height)
         update(state: .idle, elapsed: nil)
     }
 
@@ -345,20 +343,7 @@ final class StatusWindow {
             pauseButton.title = localised("Resume", "Продолжить")
             pauseButton.isEnabled = true
         }
-        if state != .recording { audioMeters.reset() }
-        updateMeterVisibility(recording: recording)
-    }
-
-    private func updateMeterVisibility(recording: Bool) {
-        guard audioMeters.isHidden == recording else { return }
-        let wasFitted = !liveTextVisible && abs(panel.frame.height - fittingHeight) < 1
-        audioMeters.isHidden = !recording
-        if recording {
-            growToFitContent()
-        } else if wasFitted {
-            let compactFrame = panel.frameRect(forContentRect: NSRect(origin: .zero, size: Self.compactSize))
-            resize(to: compactFrame.height)
-        }
+        audioMeters.setActive(state == .recording)
     }
 
     func updateTranscription(_ text: String?) {
