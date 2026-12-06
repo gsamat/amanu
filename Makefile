@@ -176,8 +176,17 @@ app: build $(ICON)
 	@# the app that contains it invalidates the app's own seal — and the failure
 	@# shows up as a Gatekeeper rejection on someone else's Mac, not here.
 	@# Only ad-hoc (`-`) local builds skip the secure timestamp; real signing
-	@# identities must fail loudly instead of producing an unnotarizable bundle.
-	@ts_flag="--timestamp"; [ "$(SIGN_ID)" = "-" ] && ts_flag="--timestamp=none"; \
+	@# identities retry transient TSA hiccups and fail loudly rather than
+	@# silently producing an unnotarizable bundle.
+	@set -e; ts_flag="--timestamp"; if [ "$(SIGN_ID)" = "-" ]; then ts_flag="--timestamp=none"; fi; \
+	sign_with_retry() { \
+		for attempt in 1 2 3; do \
+			if codesign "$$@"; then return 0; fi; \
+			echo "codesign attempt $$attempt failed — retrying in 2s" >&2; \
+			sleep 2; \
+		done; \
+		return 1; \
+	}; \
 	for nested in \
 		$(APP)/Contents/Frameworks/liblocalvqe.dylib \
 		$(APP)/Contents/Frameworks/whisper.framework \
@@ -185,9 +194,9 @@ app: build $(ICON)
 		$(APP)/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate \
 		$(APP)/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app \
 		$(APP)/Contents/Frameworks/Sparkle.framework ; do \
-		codesign --force --sign "$(SIGN_ID)" --options runtime "$$ts_flag" "$$nested" ; \
-	done ; \
-	codesign --force --sign "$(SIGN_ID)" \
+		sign_with_retry --force --sign "$(SIGN_ID)" --options runtime "$$ts_flag" "$$nested"; \
+	done; \
+	sign_with_retry --force --sign "$(SIGN_ID)" \
 		--identifier me.samat.amanu \
 		--options runtime \
 		--entitlements Packaging/Amanu.entitlements \
