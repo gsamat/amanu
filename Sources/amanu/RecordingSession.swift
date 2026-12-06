@@ -354,6 +354,11 @@ final class RecordingSession {
 
     // MARK: - levels
 
+    func takeMeterPeaks() -> (mic: Float?, system: Float?) {
+        guard !isPaused else { return (nil, nil) }
+        return (mic.takeMeterPeak(), system.takeMeterPeak())
+    }
+
     /// When either track last carried something audible. The auto-record
     /// controller's silence backstop reads this; nil means nothing has been
     /// heard on that track yet.

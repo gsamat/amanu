@@ -18,6 +18,8 @@ final class FakeMicRecorder: MicTrackRecorder {
     var firstBufferAt: Date?
     var lastSoundAt: Date?
     var levelMeasurable = true
+    var meterPeak: Float?
+    func takeMeterPeak() -> Float? { meterPeak }
     var isMuted = false
     var capture = MicRecorder.Capture(
         requestedVoiceProcessing: false, initialVoiceProcessing: false,
@@ -50,6 +52,8 @@ final class FakeSystemRecorder: SystemTrackRecorder {
     var firstBufferAt: Date?
     var lastSoundAt: Date?
     var levelMeasurable = true
+    var meterPeak: Float?
+    func takeMeterPeak() -> Float? { meterPeak }
     var isMuted = false
 
     func start(writingTo url: URL, scope: SystemAudioRecorder.Scope) throws {
@@ -87,6 +91,27 @@ struct RecordingSessionTests {
 
     private func exists(_ url: URL) -> Bool {
         FileManager.default.fileExists(atPath: url.path)
+    }
+
+    @Test("The status window gets independent peaks for mic and system audio")
+    func meterPeaksFollowTheTwoTracks() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mic = FakeMicRecorder(), system = FakeSystemRecorder()
+        let session = try RecordingSession(root: root, mic: mic, system: system)
+        try session.start(systemAudioScope: "all")
+        defer { session.stop() }
+        mic.meterPeak = 0.1
+        system.meterPeak = 0.7
+
+        let levels = session.takeMeterPeaks()
+        #expect(levels.mic == 0.1)
+        #expect(levels.system == 0.7)
+
+        session.pause()
+        let paused = session.takeMeterPeaks()
+        #expect(paused.mic == nil)
+        #expect(paused.system == nil)
     }
 
     // MARK: - start

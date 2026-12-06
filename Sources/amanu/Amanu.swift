@@ -303,6 +303,7 @@ final class AppController {
         session.map { Date().timeIntervalSince($0.startedAt) }
     }
     private var ticker: Timer?
+    private var meterTicker: Timer?
     private var recordingsBuilt = false
     private lazy var recordings: RecordingsWindow = {
         recordingsBuilt = true
@@ -1037,6 +1038,26 @@ final class AppController {
         menuBar.update(state: state, elapsed: elapsed)
         window.update(state: state, elapsed: elapsed)
         DockPresentation.update(state: state, elapsed: elapsed)
+        updateMeterTicker(recording: state == .recording)
+    }
+
+    private func updateMeterTicker(recording: Bool) {
+        guard recording else {
+            meterTicker?.invalidate()
+            meterTicker = nil
+            return
+        }
+        guard meterTicker == nil else { return }
+        let timer = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.window.wantsAudioLevels, let session = self.session else { return }
+                let levels = session.takeMeterPeaks()
+                self.window.updateAudioLevels(mic: levels.mic, system: levels.system)
+            }
+        }
+        timer.tolerance = 0.01
+        RunLoop.main.add(timer, forMode: .common)
+        meterTicker = timer
     }
 
     private func tick() {

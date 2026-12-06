@@ -427,6 +427,7 @@ struct WindowGallery {
             try write(panel, "status-idle-\(name)", includingChrome: false)
 
             status.update(state: .recording, elapsed: "12:04")
+            status.updateAudioLevels(mic: 0.18, system: 0.58)
             status.updateAutoRecord(
                 enabled: true,
                 decision: localised("Zoom on the mic for 12m", "Zoom на микрофоне 12 мин"))

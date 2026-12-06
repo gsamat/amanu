@@ -63,6 +63,7 @@ final class SystemAudioRecorder {
         var firstBufferAt: Date?
         var lastSoundAt: Date?
         var levelMeasurable = true
+        var meter = AudioMeterPeak()
         var muted = false
     }
     private let state = OSAllocatedUnfairLock(initialState: LockedState())
@@ -74,11 +75,18 @@ final class SystemAudioRecorder {
     /// False once a buffer arrived in a sample format we can't measure.
     var levelMeasurable: Bool { state.withLock { $0.levelMeasurable } }
 
+    func takeMeterPeak() -> Float? { state.withLock { $0.meter.take() } }
+
     /// While muted the tap keeps running and silence is written instead of the
     /// audio, so the track stays wall-clock aligned across a pause.
     var isMuted: Bool {
         get { state.withLock { $0.muted } }
-        set { state.withLock { $0.muted = newValue } }
+        set {
+            state.withLock {
+                $0.muted = newValue
+                if newValue { $0.meter = AudioMeterPeak() }
+            }
+        }
     }
 
     private var file: AVAudioFile? {
@@ -299,6 +307,7 @@ final class SystemAudioRecorder {
         let muted: Bool = state.withLock { s in
             if let peak {
                 if peak >= AudioLevel.speechThreshold { s.lastSoundAt = Date() }
+                if !s.muted { s.meter.add(peak) }
             } else {
                 s.levelMeasurable = false
             }
@@ -338,5 +347,6 @@ final class SystemAudioRecorder {
             tapID = AudioObjectID(kAudioObjectUnknown)
         }
         file = nil
+        state.withLock { $0.meter = AudioMeterPeak() }
     }
 }

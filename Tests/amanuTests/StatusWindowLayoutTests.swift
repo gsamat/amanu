@@ -18,6 +18,33 @@ import Testing
 /// which is only one of the ways it has gone wrong.
 @Suite(.serialized)
 struct StatusWindowLayoutTests {
+    @Test("The two track meters are in the status window only during a recording")
+    @MainActor
+    func recordingMetersFollowTheSession() throws {
+        _ = NSApplication.shared
+        let window = StatusWindow()
+        func visibleMeters() -> NSView? {
+            window.rowsView.views.first {
+                $0.identifier?.rawValue == "recording-audio-meters" && !$0.isHidden
+            }
+        }
+
+        #expect(visibleMeters() == nil)
+        window.update(state: .recording, elapsed: "0:01")
+        let meters = try #require(visibleMeters())
+        let emptyLevels = meters.accessibilityValue() as? String
+        window.updateAudioLevels(mic: 0.5, system: 0.1)
+        let activeLevels = try #require(meters.accessibilityValue() as? String)
+        #expect(activeLevels.contains("-6"))
+        #expect(activeLevels.contains("-20"))
+
+        window.update(state: .paused, elapsed: "0:02")
+        #expect(visibleMeters() === meters)
+        #expect((meters.accessibilityValue() as? String) == emptyLevels)
+        window.update(state: .idle, elapsed: nil)
+        #expect(visibleMeters() == nil)
+    }
+
     @Test("Live speaker labels use the adaptive label colour", .speaking(.english))
     @MainActor
     func liveSpeakerLabelsFollowTheAppearance() throws {

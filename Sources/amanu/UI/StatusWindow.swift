@@ -27,6 +27,7 @@ final class StatusWindow {
     /// The rows, kept because the window's height is measured from them.
     private let rows = NSStackView()
     private let icon = NSImageView()
+    private let audioMeters = RecordingMetersView()
     private let stateLabel = NSTextField(labelWithString: localised("ready", "готов"))
     private let transcriptionLabel = NSTextField(labelWithString: "")
     /// What is wrong with the config file, when something is — see
@@ -102,6 +103,7 @@ final class StatusWindow {
         configProblemLabel.textColor = .systemOrange
         configProblemLabel.lineBreakMode = .byTruncatingTail
         configProblemLabel.isHidden = true
+        audioMeters.isHidden = true
 
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.translatesAutoresizingMaskIntoConstraints = false
@@ -203,7 +205,7 @@ final class StatusWindow {
 
         importStatus.onCancel = { [weak self] in self?.onCancelImport?() }
         rows.setViews([
-            header, configProblemLabel, transcriptionLabel, buttons, autoRecordCheckbox, decisionLabel,
+            header, audioMeters, configProblemLabel, transcriptionLabel, buttons, autoRecordCheckbox, decisionLabel,
             importStatus, importButton, openFolder, manage, liveSection,
         ], in: .top)
         rows.orientation = .vertical
@@ -240,6 +242,7 @@ final class StatusWindow {
             rows.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             rows.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             fill,
+            audioMeters.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
             buttons.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
             transcriptionLabel.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
             configProblemLabel.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
@@ -304,6 +307,12 @@ final class StatusWindow {
 
     var isVisible: Bool { panel.isVisible }
 
+    var wantsAudioLevels: Bool { panel.isVisible && !panel.isMiniaturized }
+
+    func updateAudioLevels(mic: Float?, system: Float?) {
+        audioMeters.update(mic: mic, system: system)
+    }
+
     func hide() {
         panel.orderOut(nil)
     }
@@ -335,6 +344,20 @@ final class StatusWindow {
             toggleButton.title = localised("Stop recording", "Остановить запись")
             pauseButton.title = localised("Resume", "Продолжить")
             pauseButton.isEnabled = true
+        }
+        if state != .recording { audioMeters.reset() }
+        updateMeterVisibility(recording: recording)
+    }
+
+    private func updateMeterVisibility(recording: Bool) {
+        guard audioMeters.isHidden == recording else { return }
+        let wasFitted = !liveTextVisible && abs(panel.frame.height - fittingHeight) < 1
+        audioMeters.isHidden = !recording
+        if recording {
+            growToFitContent()
+        } else if wasFitted {
+            let compactFrame = panel.frameRect(forContentRect: NSRect(origin: .zero, size: Self.compactSize))
+            resize(to: compactFrame.height)
         }
     }
 

@@ -148,6 +148,7 @@ final class MicRecorder: @unchecked Sendable {
         var lastBufferAt: Date?
         var lastSoundAt: Date?
         var levelMeasurable = true
+        var meter = AudioMeterPeak()
         var muted = false
         /// Every restart, and the dead span still open. Opened on the main
         /// thread when capture is torn down, closed by the tap callback whose
@@ -193,6 +194,8 @@ final class MicRecorder: @unchecked Sendable {
     /// callers must then treat "silent" as "unknown" rather than as silence.
     var levelMeasurable: Bool { state.withLock { $0.levelMeasurable } }
 
+    func takeMeterPeak() -> Float? { state.withLock { $0.meter.take() } }
+
     /// Every route change this session survived, in order. Read on stop, for
     /// meta.json.
     var restarts: [Restart] { state.withLock { $0.log.entries } }
@@ -202,7 +205,12 @@ final class MicRecorder: @unchecked Sendable {
     /// after the pause stay true, and nothing said in the room is recorded.
     var isMuted: Bool {
         get { state.withLock { $0.muted } }
-        set { state.withLock { $0.muted = newValue } }
+        set {
+            state.withLock {
+                $0.muted = newValue
+                if newValue { $0.meter = AudioMeterPeak() }
+            }
+        }
     }
 
     // Main-thread only: the observer hands every configuration change to the
@@ -415,7 +423,10 @@ final class MicRecorder: @unchecked Sendable {
         lastBufferAt = nil
         // Nothing will arrive to close an open gap now, and the track ends
         // where the audio ended.
-        state.withLock { $0.log.abandon() }
+        state.withLock {
+            $0.log.abandon()
+            $0.meter = AudioMeterPeak()
+        }
         attachedReusingFile = false
         liveAudio.install(nil)
     }
@@ -655,6 +666,7 @@ final class MicRecorder: @unchecked Sendable {
         let muted: Bool = state.withLock { s in
             if let peak {
                 if peak >= AudioLevel.speechThreshold { s.lastSoundAt = Date() }
+                if !s.muted { s.meter.add(peak) }
             } else {
                 s.levelMeasurable = false
             }
