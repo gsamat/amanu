@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Amanu.Core.Analytics;
 using Amanu.Core.Configuration;
@@ -360,6 +361,20 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
             if (Has(directory, "transcribe.failed")) return;
             if (!current.Transcription.Enabled && !Has(directory, TranscriptVersions.RequestFile))
             {
+                if (Has(directory, "mic.wav") || Has(directory, "system.wav"))
+                {
+                    try
+                    {
+                        var audio = await LoadAudioAsync(directory, cancellationToken).ConfigureAwait(false);
+                        if (audio.Microphone is not null || audio.System is not null)
+                            await SettleAudioAsync(audio, keep: true, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException)
+                    {
+                        await File.AppendAllTextAsync(Path.Combine(directory, "transcribe.log"),
+                            $"{DateTimeOffset.UtcNow:O} archive: {exception.Message}{Environment.NewLine}", cancellationToken).ConfigureAwait(false);
+                    }
+                }
                 await AtomicFiles.WriteTextAsync(Path.Combine(directory, "transcribe.off"), "disabled", cancellationToken).ConfigureAwait(false);
                 await RunHookOnceAsync(directory, cancellationToken).ConfigureAwait(false);
                 Publish(directory, "complete", T("Recording saved (transcription is off)", "Запись сохранена (расшифровка выключена)"), false);
@@ -722,6 +737,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
                     AudioPreprocessor.EncodeAac(temp, partial);
                 }, cancellationToken).ConfigureAwait(false);
                 File.Move(partial, archive);
+                await RecordCompressedMetadataAsync(audio, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -733,6 +749,26 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         if (!keep && audio.Single is not null) File.Delete(audio.Single);
         var live = Path.Combine(audio.Directory, ".live");
         if (Directory.Exists(live)) Directory.Delete(live, recursive: true);
+    }
+
+    private static async Task RecordCompressedMetadataAsync(SessionAudio audio, CancellationToken cancellationToken)
+    {
+        var metaPath = Path.Combine(audio.Directory, "meta.json");
+        if (!File.Exists(metaPath)) return;
+        if (JsonNode.Parse(await File.ReadAllTextAsync(metaPath, cancellationToken).ConfigureAwait(false)) is not JsonObject meta) return;
+        meta["compressed"] = true;
+        meta["audio_channels"] = new JsonObject { ["mic"] = 0, ["system"] = 1 };
+        if (!meta.ContainsKey("recorded_start_offset_ms"))
+        {
+            meta["recorded_start_offset_ms"] = new JsonObject
+            {
+                ["mic"] = audio.MicrophoneOffsetMs,
+                ["system"] = audio.SystemOffsetMs,
+            };
+        }
+        meta["start_offset_ms"] = new JsonObject { ["mic"] = 0, ["system"] = 0 };
+        meta["files"] = new JsonObject { ["mic"] = "audio.m4a", ["system"] = "audio.m4a" };
+        await AtomicFiles.WriteTextAsync(metaPath, meta.ToJsonString(LedgerOptions), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task RunHookOnceAsync(string directory, CancellationToken cancellationToken)

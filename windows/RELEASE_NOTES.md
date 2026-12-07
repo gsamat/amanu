@@ -1,3 +1,16 @@
+# Amanu for Windows 0.6.8 (Test Pre-release)
+
+Signed community test build (does not update the stable channel automatically). Includes everything in 0.6.7 plus:
+
+- **Vulkan GPU acceleration for local final transcripts** (`transcription.local_device`: `auto` by default, `cpu` to force CPU; automatic fallback to an isolated CPU runtime if a GPU driver fails; fixes #66).
+- **Audio device selection and sound checks** in the main window: choose microphone and output devices explicitly, view live input/output test levels, and log device interruptions to `audio-events.jsonl` (helps diagnose #68).
+- **Recording-only audio archiving**: when `transcription.enabled` is `false`, raw `mic.wav` and `system.wav` are now archived into stereo `audio.m4a` and `meta.json` records `compressed`, `audio_channels`, and `recorded_start_offset_ms` (matching macOS; fixes #56).
+
+## Validation
+
+- Built and signed with Microsoft Artifact Signing on `windows-2025` CI (`Amanu.Core.Tests`, `Amanu.Live.Tests`, `Amanu.Audio.Tests`, Vulkan + CPU runtime builds).
+- Physical Windows GPU, WASAPI headset/Teams, and desktop UI validation is pending community feedback on this test pre-release.
+
 # Amanu for Windows 0.6.7
 
 - Fixed local Whisper (`whisper-large-v3-turbo-Q8_0.gguf`) model downloads failing SHA-256 verification by pinning every local model URL to its verified Hugging Face revision.

@@ -96,4 +96,59 @@ public sealed class ProcessingHookTests
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while (!File.Exists(path)) await Task.Delay(25, limit.Token);
     }
+
+    [Fact]
+    public async Task Recording_only_session_archives_raw_tracks_to_audio_m4a_and_updates_meta_json()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "amanu-archive-only-tests", Guid.NewGuid().ToString("N"));
+        var session = Path.Combine(root, "recording-only");
+        Directory.CreateDirectory(session);
+        await File.WriteAllTextAsync(Path.Combine(session, "meta.json"), JsonSerializer.Serialize(new
+        {
+            title = "Recording only",
+            files = new { mic = "mic.wav", system = "system.wav" },
+            start_offset_ms = new { mic = 0, system = 120 },
+        }));
+        var format = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(16_000, 1);
+        var samples = new byte[16_000 / 2 * format.BlockAlign];
+        for (var i = 0; i < samples.Length / 4; i++)
+            BitConverter.TryWriteBytes(samples.AsSpan(i * 4, 4), 0.2f * MathF.Sin(2f * MathF.PI * 440f * i / 16_000f));
+        using (var mic = new Rf64WaveWriter(Path.Combine(session, "mic.wav"), format)) mic.Write(samples, 0, samples.Length);
+        using (var sys = new Rf64WaveWriter(Path.Combine(session, "system.wav"), format)) sys.Write(samples, 0, samples.Length);
+
+        var settings = AppSettings.CreateDefault(root);
+        settings.RecordingsDirectory = root;
+        settings.Transcription.Enabled = false;
+        settings.KeepAudio = true;
+        settings.Analytics = false;
+        using var http = new HttpClient();
+        await using var analytics = new AnalyticsService(root, () => settings, () => false, http);
+        var processor = new ProcessingCoordinator(() => settings, () => true,
+            new SecretStore(), new ModelManager(root, http), http, analytics);
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        processor.StatusChanged += (_, status) =>
+        {
+            if (status.Stage == "complete" && status.SessionDirectory == session) done.TrySetResult();
+        };
+        try
+        {
+            processor.Start();
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+            Assert.True(File.Exists(Path.Combine(session, "audio.m4a")));
+            Assert.False(File.Exists(Path.Combine(session, "mic.wav")));
+            Assert.False(File.Exists(Path.Combine(session, "system.wav")));
+            using var meta = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(session, "meta.json")));
+            Assert.True(meta.RootElement.GetProperty("compressed").GetBoolean());
+            Assert.Equal(0, meta.RootElement.GetProperty("audio_channels").GetProperty("mic").GetInt32());
+            Assert.Equal(1, meta.RootElement.GetProperty("audio_channels").GetProperty("system").GetInt32());
+            Assert.Equal(120, meta.RootElement.GetProperty("recorded_start_offset_ms").GetProperty("system").GetInt32());
+            Assert.Equal("audio.m4a", meta.RootElement.GetProperty("files").GetProperty("mic").GetString());
+        }
+        finally
+        {
+            await processor.DisposeAsync();
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }
