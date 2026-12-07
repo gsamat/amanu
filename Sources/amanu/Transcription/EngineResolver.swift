@@ -1,25 +1,6 @@
 import Foundation
 
-/// Which engine transcribes a session, and the prepared engines the queue
-/// holds on to between sessions.
-///
-/// Every session is resolved on its own. The queue used to settle on an
-/// engine for the first session of a drain and hand that one to every
-/// session after it, which ignored two things a session can say about
-/// itself: the engine somebody picked for it from the recordings window —
-/// "Transcribe again → Whisper" on a meeting that was not to leave the Mac
-/// went to AssemblyAI if AssemblyAI was what the queue happened to be
-/// holding — and a network failure of its own, after which the local engine
-/// the rescue had swapped in went on transcribing every later session too.
-///
-/// What is held is the preparation, not the choice: prepared engines are kept
-/// by name until the queue drains, so a run of sessions that all want
-/// parakeet loads it once. Only one local model is held at a time; they are
-/// gigabytes each, and a queue that alternates between two would otherwise
-/// keep both resident.
 actor EngineResolver {
-    /// What the resolver asks of the machine. A parameter so that a test can
-    /// answer for a Mac with keys, models and a network it does not have.
     struct Environment: Sendable {
         var localModels: @Sendable () -> Bool
         var supportsLocalEngine: @Sendable (_ name: String) -> Bool
@@ -27,140 +8,75 @@ actor EngineResolver {
         var reachable: @Sendable (_ provider: String) async -> Bool
         var cloudEngine: @Sendable (_ provider: String) throws -> TranscriptionEngine
         var localEngine: @Sendable (_ name: String) -> TranscriptionEngine
-
         static let live = Environment(
-            localModels: { Platform.supportsAnyLocalEngine },
-            supportsLocalEngine: { Platform.supportsLocalEngine($0) },
-            hasKey: { CloudService(provider: $0).key() != nil },
-            reachable: { await CloudService(provider: $0).reachable() },
-            cloudEngine: { try EngineResolver.cloudEngine($0) },
-            localEngine: { EngineResolver.localEngine(named: $0) })
+            localModels: { Platform.supportsAnyLocalEngine }, supportsLocalEngine: { Platform.supportsLocalEngine($0) },
+            hasKey: { CloudService(provider: $0).key() != nil }, reachable: { await CloudService(provider: $0).reachable() },
+            cloudEngine: { try EngineResolver.cloudEngine($0) }, localEngine: { EngineResolver.localEngine(named: $0) })
     }
-
-    /// An engine settled on in advance rather than chosen for the machine at
-    /// the moment there is work. Only tests pass one: everything real wants
-    /// the configured answer, and wants it decided late.
     private let fixedEngine: TranscriptionEngine?
     let environment: Environment
-    private var held: [String: TranscriptionEngine] = [:]
-    /// Engines that could not be prepared during this drain. Asked for again,
-    /// they fail at once rather than starting another half-gigabyte download
-    /// for every session in the queue; the next drain tries afresh.
-    private var unpreparable: [String: EnginePreparationFailed] = [:]
-    private var languagePolicies: [TranscriptionLanguagePolicy]?
-    private var whisperVAD: Bool?
-
+    private var held: [String: TranscriptionEngine] = [:], unpreparable: [String: EnginePreparationFailed] = [:]
+    private var languagePolicies: [TranscriptionLanguagePolicy]?, whisperVAD: Bool?
     init(fixed: TranscriptionEngine? = nil, environment: Environment = .live) {
         fixedEngine = fixed
         self.environment = environment
     }
-
-    /// The engine this session asks for, prepared.
     func engine(for session: URL) async throws -> TranscriptionEngine {
         if let fixedEngine { return try await hold(fixedEngine.name, fixedEngine) }
         await refreshLanguageConfiguration()
         let configured = Self.configuredEngine(for: session)
-        if !Self.knownEngines.contains(configured) {
-            FileHandle.standardError.write(Data(
-                "warning: unknown transcription engine \"\(configured)\" — choosing automatically\n".utf8
-            ))
-        }
-        let provider = Self.cloudProvider(configured: configured)
-        let hasKey = environment.hasKey(provider)
-        let requestedLocal = Config.localEngines.contains(configured)
-            ? configured : Config.transcriptionLocalEngine()
-        let localName: String
-        if environment.supportsLocalEngine(requestedLocal) {
-            localName = requestedLocal
-        } else {
+        if !Self.knownEngines.contains(configured) { warn("warning: unknown transcription engine \"\(configured)\" — choosing automatically") }
+        let provider = Self.cloudProvider(configured: configured), hasKey = environment.hasKey(provider)
+        var localName = Config.localEngines.contains(configured) ? configured : Config.transcriptionLocalEngine()
+        if !environment.supportsLocalEngine(localName) {
             let intelDefault = Platform.defaultLocalEngine(appleSilicon: false)
             if environment.supportsLocalEngine(intelDefault) {
-                FileHandle.standardError.write(Data(
-                    "warning: \(requestedLocal) needs Apple Silicon — using \(intelDefault) locally\n".utf8
-                ))
+                warn("warning: \(localName) needs Apple Silicon — using \(intelDefault) locally")
                 localName = intelDefault
-            } else {
-                localName = requestedLocal
             }
         }
         let localModels = environment.localModels() && environment.supportsLocalEngine(localName)
-        if Config.localEngines.contains(configured), !localModels, hasKey {
-            FileHandle.standardError.write(Data(
-                "warning: \(configured) needs Apple Silicon — transcribing with \(provider)\n".utf8
-            ))
-        }
+        if Config.localEngines.contains(configured), !localModels, hasKey { warn("warning: \(configured) needs Apple Silicon — transcribing with \(provider)") }
         switch Self.resolveEngine(configured: configured, hasKey: hasKey, localModels: localModels) {
-        case .cloud:
-            return try await cloud(provider)
-        case .local:
-            return try await self.local(localName)
+        case .cloud: return try await cloud(provider)
+        case .local: return try await local(localName)
         case .cloudOrLocal:
-            // Cloud when it's actually usable, local otherwise. Asked per
-            // session rather than once, because the answer changes: the
-            // laptop that recorded a meeting on a train is transcribing it on
-            // a train.
             guard await environment.reachable(provider) else {
-                FileHandle.standardError.write(Data(
-                    "\(provider) unreachable — transcribing locally with \(localName)\n".utf8
-                ))
-                return try await self.local(localName)
+                warn("\(provider) unreachable — transcribing locally with \(localName)")
+                return try await local(localName)
             }
-            do {
-                return try await cloud(provider)
-            } catch {
-                return try await self.local(localName)
-            }
-        case .unavailable:
-            throw EngineUnavailable.noLocalModels
+            do { return try await cloud(provider) } catch { return try await local(localName) }
+        case .unavailable: throw EngineUnavailable.noLocalModels
         }
     }
-
-    /// The local engine for one session whose cloud engine failed for want
-    /// of a network. The next session is resolved from scratch.
     func localFallback() async throws -> TranscriptionEngine {
         await refreshLanguageConfiguration()
         let configured = Config.transcriptionLocalEngine()
-        let resolved = environment.supportsLocalEngine(configured)
-            ? configured
-            : Platform.defaultLocalEngine(appleSilicon: false)
-        return try await local(resolved)
+        return try await local(environment.supportsLocalEngine(configured) ? configured : Platform.defaultLocalEngine(appleSilicon: false))
     }
-
-    /// Whether the machine can rescue a failed cloud transcription locally.
     nonisolated var canFallBackLocally: Bool { environment.localModels() }
-
     func release() async {
+        languagePolicies = nil
+        whisperVAD = nil
+        await clearHeld()
+    }
+    private func refreshLanguageConfiguration() async {
+        let current = [Config.transcriptionLanguagePolicy(for: "whisper"), Config.transcriptionLanguagePolicy(for: "parakeet")], currentVAD = Config.whisperVAD()
+        guard languagePolicies != current || whisperVAD != currentVAD else { return }
+        languagePolicies = current
+        whisperVAD = currentVAD
+        await clearHeld()
+    }
+    private func clearHeld() async {
         let engines = held.values
         held = [:]
         unpreparable = [:]
-        languagePolicies = nil
-        whisperVAD = nil
         for engine in engines { await engine.release() }
     }
-
-    /// A language or Whisper VAD decision takes effect for the next session,
-    /// not halfway through a running one. Keep a model only while its policy
-    /// still fits; changing a code ignored by Auto deliberately does not reload it.
-    private func refreshLanguageConfiguration() async {
-        let current = [
-            Config.transcriptionLanguagePolicy(for: "whisper"),
-            Config.transcriptionLanguagePolicy(for: "parakeet"),
-        ]
-        let currentVAD = Config.whisperVAD()
-        guard languagePolicies != current || whisperVAD != currentVAD else { return }
-        let old = held.values
-        held = [:]
-        unpreparable = [:]
-        languagePolicies = current
-        whisperVAD = currentVAD
-        for engine in old { await engine.release() }
-    }
-
     private func cloud(_ provider: String) async throws -> TranscriptionEngine {
         if let engine = held[provider] { return engine }
         return try await hold(provider, try environment.cloudEngine(provider))
     }
-
     private func local(_ name: String) async throws -> TranscriptionEngine {
         if let engine = held[name] { return engine }
         for (other, engine) in held where other != name && !Self.isCloud(engine) {
@@ -169,15 +85,12 @@ actor EngineResolver {
         }
         return try await hold(name, environment.localEngine(name))
     }
-
     private func hold(_ name: String, _ engine: TranscriptionEngine) async throws -> TranscriptionEngine {
         if let held = held[name] { return held }
         if let failed = unpreparable[name] { throw failed }
-        do {
-            try await engine.prepare()
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
+        do { try await engine.prepare() }
+        catch is CancellationError { throw CancellationError() }
+        catch {
             let failed = EnginePreparationFailed(engine: name, underlying: error)
             unpreparable[name] = failed
             throw failed
@@ -185,29 +98,10 @@ actor EngineResolver {
         held[name] = engine
         return engine
     }
-
-    // MARK: - what the configuration adds up to
-
-    static let knownEngines: Set<String> = Set(["auto"])
-        .union(Config.cloudEngines)
-        .union(Config.localEngines)
-
-    static func configuredEngine(for session: URL) -> String {
-        let requested = SessionState.value(
-            session, SessionState.Key.transcriptionEngine) as? String
-        return requested.flatMap { knownEngines.contains($0) ? $0 : nil }
-            ?? Config.transcriptionEngine()
-    }
-
-    /// Which cloud service a configuration means. A configured engine naming
-    /// a provider outright is that provider; anything else defers to the
-    /// `cloud` setting, which is what the setup window's two cards write.
-    static func cloudProvider(configured: String) -> String {
-        Config.cloudEngines.contains(configured)
-            ? configured
-            : Config.transcriptionCloudProvider()
-    }
-
+    private nonisolated func warn(_ message: String) { FileHandle.standardError.write(Data("\(message)\n".utf8)) }
+    static let knownEngines: Set<String> = Set(["auto"]).union(Config.cloudEngines).union(Config.localEngines)
+    static func configuredEngine(for session: URL) -> String { (SessionState.value(session, SessionState.Key.transcriptionEngine) as? String).flatMap { knownEngines.contains($0) ? $0 : nil } ?? Config.transcriptionEngine() }
+    static func cloudProvider(configured: String) -> String { Config.cloudEngines.contains(configured) ? configured : Config.transcriptionCloudProvider() }
     static func cloudEngine(_ provider: String) throws -> TranscriptionEngine {
         switch CloudService(provider: provider) {
         case .openAI: return try OpenAITranscriptionEngine()
@@ -215,68 +109,25 @@ actor EngineResolver {
         case .assemblyAI: return try AssemblyAIEngine()
         }
     }
-
     static func localEngine(named name: String) -> TranscriptionEngine {
-        if name == "whisper" { return WhisperEngine() }
-        if name == "gigaam" { return GigaAMEngine() }
-        return ParakeetEngine()
-    }
-
-    static func isCloud(_ engine: TranscriptionEngine) -> Bool {
-        switch engine.input {
-        case .perTrack: return false
-        case .multichannel, .mixed: return true
+        switch name {
+        case "whisper": return WhisperEngine()
+        case "gigaam": return GigaAMEngine()
+        default: return ParakeetEngine()
         }
     }
-
-    /// Which engine the configuration adds up to, before the network is
-    /// consulted. Pure so the whole matrix — including the Intel half of the
-    /// universal binary, which cannot run a local model at all — is testable
-    /// on whichever machine happens to be running the tests.
-    enum EngineChoice: Equatable {
-        /// Cloud, with no local rescue if it turns out to be unreachable.
-        case cloud
-        /// Local, no network involved.
-        case local
-        /// Cloud when it answers, local when it doesn't.
-        case cloudOrLocal
-        /// Neither: an Intel Mac with no API key. Nothing to run.
-        case unavailable
-    }
-
-    static func resolveEngine(
-        configured: String,
-        hasKey: Bool,
-        localModels: Bool
-    ) -> EngineChoice {
-        // An explicit provider keeps failing on a missing key rather than
-        // quietly transcribing locally: the person asked for diarization.
+    static func isCloud(_ engine: TranscriptionEngine) -> Bool { engine.input != .perTrack }
+    enum EngineChoice: Equatable { case cloud, local, cloudOrLocal, unavailable }
+    static func resolveEngine(configured: String, hasKey: Bool, localModels: Bool) -> EngineChoice {
         if Config.cloudEngines.contains(configured) { return .cloud }
-        // An explicit parakeet on a Mac that cannot run it is the one place
-        // we override a stated preference — the alternative is no transcript.
-        if Config.localEngines.contains(configured) {
-            if localModels { return .local }
-            return hasKey ? .cloud : .unavailable
-        }
+        if Config.localEngines.contains(configured) { return localModels ? .local : (hasKey ? .cloud : .unavailable) }
         guard hasKey else { return localModels ? .local : .unavailable }
         return localModels ? .cloudOrLocal : .cloud
     }
-
-    /// No engine this Mac can run. Not permanent — the missing half is an
-    /// API key, and adding one is a thing a person does after reading this.
     enum EngineUnavailable: TranscriptionFailure, CustomStringConvertible {
         case noLocalModels
-
         var isPermanent: Bool { false }
         var isEnvironmental: Bool { true }
-
-        var description: String {
-            "local transcription needs Apple Silicon, and this Mac has no key "
-                + "for a cloud engine — put an AssemblyAI one in "
-                + "\(Config.assemblyAIKeyPath.path) or an OpenAI one in "
-                + "\(Config.openAIKeyPath.path), or an ElevenLabs one in "
-                + "\(Config.elevenLabsKeyPath.path) (chmod 600), or set "
-                + "ASSEMBLYAI_API_KEY / OPENAI_API_KEY / ELEVENLABS_API_KEY"
-        }
+        var description: String { "local transcription needs Apple Silicon, and this Mac has no key for a cloud engine — put an AssemblyAI one in \(Config.assemblyAIKeyPath.path) or an OpenAI one in \(Config.openAIKeyPath.path), or an ElevenLabs one in \(Config.elevenLabsKeyPath.path) (chmod 600), or set ASSEMBLYAI_API_KEY / OPENAI_API_KEY / ELEVENLABS_API_KEY" }
     }
 }

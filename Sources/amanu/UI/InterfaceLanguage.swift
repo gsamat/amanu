@@ -1,93 +1,30 @@
 import Foundation
 
-/// What language amanu's own windows are in, and how that is decided.
-///
-/// This is not `transcription.language` — the language meetings are held in —
-/// and not `summary.language` — the language summaries are written in. Those
-/// two are about other people's words; this one is about amanu's. The three
-/// live far apart in the config file and are named apart in the windows for
-/// that reason, because they are three separate questions and the only thing
-/// they share is the word "language".
-///
-/// The Mac's own languages decide it, and the config file can overrule them.
-/// Both halves earn their place. Somebody whose Mac is in Russian should not
-/// have to find a setting written in English to be spoken to in Russian; and
-/// somebody who keeps their Mac in one language and wants amanu in another has
-/// nowhere else to say so — the per-app override in Language & Region only
-/// works for a bundle carrying `.lproj` resources, and amanu's strings are in
-/// its code rather than in a resource nobody could read at `swift test` time.
-///
-/// There is a history here worth not repeating. The setup window used to put
-/// `Locale.current` into the *meeting* language field, where it was an
-/// operating system answering a question it cannot know — nothing about a
-/// Mac's language says what language its owner holds meetings in — and it was
-/// taken out. This is the other question: what language to talk to a person
-/// in is exactly what a Mac's language list is for.
 enum InterfaceLanguage: String, CaseIterable, Sendable {
     case english = "en"
     case russian = "ru"
 
-    /// What the config file may say. `auto` is the default and means "ask the
-    /// Mac"; the rest are the languages above, by the same two-letter code the
-    /// rest of amanu uses.
     static let automatic = "auto"
     static var configuredValues: [String] { [automatic] + allCases.map(\.rawValue) }
 
-    /// The language in force. English until the application says otherwise:
-    /// `Run` resolves it once at startup, before a window exists, and nothing
-    /// changes it afterwards.
-    ///
-    /// Which is also what makes the test suite readable. A test looks for the
-    /// row that says "Keep the audio after transcribing", and it finds it on
-    /// any Mac, in any country, because nothing in a test process ever sets
-    /// this — the language of a window is a property of the program's start,
-    /// not of the machine the suite happens to run on.
-    ///
-    /// A test that wants a window in Russian says so with `scoped`, never by
-    /// setting this. The setting is one value for the whole process, and the
-    /// suite runs in parallel: a window suite that switched it to Russian for
-    /// a moment used to be able to hand a Russian sentence to a test on
-    /// another thread that was checking for an English one. So in a test
-    /// process setting it is a programming error, and stops the run where it
-    /// happens rather than somewhere else, later, as a flake.
     static var current: InterfaceLanguage {
         get { scoped ?? store.value }
         set {
-            precondition(
-                !Home.runsInsideTests,
-                "a test changes the interface language with InterfaceLanguage.$scoped")
+            precondition(!Home.runsInsideTests, "a test changes the interface language with InterfaceLanguage.$scoped")
             store.value = newValue
         }
     }
 
-    /// The language for one task and everything it starts, over whatever the
-    /// process has settled on. Like any task-local it does not reach
-    /// `Task.detached` or a dispatch queue — which is fine for the suite that
-    /// uses it, because building a window is synchronous.
     @TaskLocal static var scoped: InterfaceLanguage?
 
-    /// Read the config and the Mac, and settle it. Called once, at startup.
     static func adoptFromSystem() {
-        current = choose(
-            configured: Config.interfaceLanguage(),
-            preferred: Locale.preferredLanguages)
+        current = choose(configured: Config.interfaceLanguage(), preferred: Locale.preferredLanguages)
     }
 
-    /// The whole decision, as a function of its two inputs and nothing else —
-    /// which is what lets every branch of it be tested without a config file
-    /// or a Mac set to Portuguese.
-    ///
-    /// `preferred` is `Locale.preferredLanguages`: identifiers like `en-GB` or
-    /// `ru-RU`, with the Mac's interface language first. Only that first answer
-    /// decides. Amanu speaks Russian on a Russian Mac and English everywhere
-    /// else; walking farther down the list can put a Polish Mac into Russian
-    /// merely because Russian is one of its owner's secondary languages.
     static func choose(configured: String?, preferred: [String]) -> InterfaceLanguage {
         if let configured, configured != automatic, !configured.isEmpty {
             if let named = InterfaceLanguage(rawValue: configured) { return named }
-            FileHandle.standardError.write(Data(
-                "warning: unknown interface_language \"\(configured)\" — asking the Mac instead\n"
-                    .utf8))
+            FileHandle.standardError.write(Data("warning: unknown interface_language \"\(configured)\" — asking the Mac instead\n".utf8))
         }
         guard let identifier = preferred.first else { return .english }
         let code = Locale(identifier: identifier).language.languageCode?.identifier
@@ -95,11 +32,6 @@ enum InterfaceLanguage: String, CaseIterable, Sendable {
         return code == InterfaceLanguage.russian.rawValue ? .russian : .english
     }
 
-    /// Shared mutable state behind a lock rather than an actor, for the same
-    /// reason `Tooling` does it: every caller is synchronous, and half of them
-    /// — the banners a finished transcription posts — are not on the main
-    /// actor, so isolating the words to it would make writing a label an
-    /// `await`.
     private static let store = Store()
 
     private final class Store: @unchecked Sendable {
@@ -107,37 +39,12 @@ enum InterfaceLanguage: String, CaseIterable, Sendable {
         private var language: InterfaceLanguage = .english
 
         var value: InterfaceLanguage {
-            get {
-                lock.lock()
-                defer { lock.unlock() }
-                return language
-            }
-            set {
-                lock.lock()
-                defer { lock.unlock() }
-                language = newValue
-            }
+            get { lock.withLock { language } }
+            set { lock.withLock { language = newValue } }
         }
     }
 }
 
-/// One thing amanu says, in both languages it can say it in.
-///
-/// The pair sits where the words are used rather than in a table of keys
-/// somewhere else. A key table means every window is written in identifiers
-/// and read somewhere else, and the sentence a person actually sees stops
-/// being visible in the code that puts it on screen — which for a form whose
-/// whole design is in its wording would be the wrong trade. Here the two
-/// versions are one line apart, and a wrong translation is caught by reading
-/// the form rather than by reading two files at once.
-///
-/// Not everything goes through this. Names of things stay as they are —
-/// AssemblyAI, OpenAI, Ollama, parakeet, amanu — and so do prices, paths and
-/// version numbers: translating a name is how a window ends up naming
-/// something that does not exist.
 func localised(_ english: String, _ russian: String) -> String {
-    switch InterfaceLanguage.current {
-    case .english: return english
-    case .russian: return russian
-    }
+    InterfaceLanguage.current == .english ? english : russian
 }

@@ -8,16 +8,13 @@ final class CalendarPicker: NSViewController {
     private let hint = SetupLayout.detail("", lines: 0, width: 308)
 
     private static var explanation: String {
-        localised(
-            "Amanu uses checked calendars to match meetings and start recordings from events.",
-            "Amanu использует отмеченные календари для подбора встреч и запуска записи по событиям.")
+        localised("Amanu uses checked calendars to match meetings and start recordings from events.", "Amanu использует отмеченные календари для подбора встреч и запуска записи по событиям.")
     }
 
     init(calendars: [EKCalendar]) {
-        self.calendars = calendars.map { calendar in
-            let source = calendar.source?.title ?? ""
-            let label = source.isEmpty ? calendar.title : "\(calendar.title) — \(source)"
-            return (id: calendar.calendarIdentifier, label: label)
+        self.calendars = calendars.map {
+            let source = $0.source?.title ?? ""
+            return (id: $0.calendarIdentifier, label: source.isEmpty ? $0.title : "\($0.title) — \(source)")
         }.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
         super.init(nibName: nil, bundle: nil)
     }
@@ -54,8 +51,7 @@ final class CalendarPicker: NSViewController {
         list.alignment = .leading
         list.spacing = 6
         checkboxes = calendars.enumerated().map { index, calendar in
-            let checkbox = NSButton(
-                checkboxWithTitle: calendar.label, target: self, action: #selector(toggle(_:)))
+            let checkbox = NSButton(checkboxWithTitle: calendar.label, target: self, action: #selector(toggle(_:)))
             checkbox.tag = index
             checkbox.state = excluded.contains(calendar.id) ? .off : .on
             checkbox.toolTip = calendar.label
@@ -64,27 +60,20 @@ final class CalendarPicker: NSViewController {
             checkbox.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
             return checkbox
         }
-        let height = min(list.fittingSize.height, 240)
         let scroll = SetupLayout.scroller(around: list)
-        scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: min(list.fittingSize.height, 240)).isActive = true
         return scroll
     }
 
     @objc private func toggle(_ checkbox: NSButton) {
         let id = calendars[checkbox.tag].id
         var excluded = Config.excludedCalendarIDs()
-        if checkbox.state == .on {
-            excluded.remove(id)
-        } else {
-            excluded.insert(id)
-        }
-        let saved = Config.update(
-            path: Config.Key.excludedCalendarIDs.path, value: excluded.isEmpty ? nil : excluded.sorted())
+        if checkbox.state == .on { excluded.remove(id) } else { excluded.insert(id) }
+        let saved = Config.update(path: Config.Key.excludedCalendarIDs.path, value: excluded.isEmpty ? nil : excluded.sorted())
         if !saved { excluded = Config.excludedCalendarIDs() }
         for (calendar, checkbox) in zip(calendars, checkboxes) {
             checkbox.state = excluded.contains(calendar.id) ? .off : .on
         }
-        hint.stringValue = saved ? Self.explanation : localised(
-            "Couldn’t save calendar choices.", "Не удалось сохранить выбор календарей.")
+        hint.stringValue = saved ? Self.explanation : localised("Couldn’t save calendar choices.", "Не удалось сохранить выбор календарей.")
     }
 }

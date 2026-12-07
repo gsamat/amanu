@@ -1,211 +1,80 @@
 import Foundation
 
-/// Finding the command-line tools amanu borrows — `claude`, `codex`, `ollama`
-/// — on a machine where they may not be where a list of three paths expects.
-///
-/// Three things make this harder than `which`, and each of them produces the
-/// same wrong answer ("not installed") about a tool that is sitting right
-/// there:
-///
-/// 1. **The app's PATH is not yours.** macOS hands a launched app a minimal
-///    environment, so anything installed through homebrew's node, mise, volta,
-///    fnm or bun is invisible to us and visible to you. Asking the login shell
-///    is the only way to see what you see.
-/// 2. **A desktop app can be the install.** ChatGPT.app carries a working
-///    `codex` binary inside its bundle, and someone who has never opened a
-///    terminal has it and nothing else.
-/// 3. **A file is not a working tool.** A path that exists proves nothing;
-///    running it and getting a version back proves everything worth proving,
-///    and it is the check that catches the case above where the binary is
-///    found but cannot run from where we are.
-///
-/// Answers are cached for the life of the process: the login shell costs a few
-/// hundred milliseconds, `--version` costs a spawn, and neither answer changes
-/// often enough to pay that per summary.
 enum Tooling {
-    /// A tool as far as we can tell — where it is, and what it said when run.
     struct Found: Equatable {
         let name: String
         let path: String
-        /// The first line of `--version`. nil means the file is there and did
-        /// not answer, which for our purposes is the same as absent — but is
-        /// worth saying differently, because the fix is different.
         let version: String?
-
         var runs: Bool { version != nil }
     }
 
-    /// Well-known install locations, in the order they're tried. `~/.local/bin`
-    /// first because that's where both official installers put their entry
-    /// point (for Claude Code, a symlink into `~/.local/share/claude`, which
-    /// is also what the desktop app manages).
-    private static func standardLocations(for name: String) -> [String] {
-        [
-            Home.current.url
-                .appendingPathComponent(".local/bin/\(name)").path,
-            "/opt/homebrew/bin/\(name)",
-            "/usr/local/bin/\(name)",
-        ]
-    }
+    static func path(for name: String) -> String? { Home.current.discoversTools ? cache.path(for: name) : nil }
 
-    /// Binaries shipped inside a desktop app's bundle. Verified present in
-    /// ChatGPT.app; Claude.app carries no `claude` binary and installs one
-    /// into `~/.local/bin` instead, which `standardLocations` already covers.
-    private static func bundledLocations(for name: String) -> [String] {
-        switch name {
-        case "codex": return ["/Applications/ChatGPT.app/Contents/Resources/codex"]
-        default: return []
-        }
-    }
-
-    // MARK: - looking
-
-    /// The path to a tool, or nil. Cheap after the first call.
-    ///
-    /// Nil without looking in a home that may not discover tools, which is
-    /// every test: a login shell and a `--version` run of the developer's own
-    /// `claude` are not things a test should be able to cause.
-    static func path(for name: String) -> String? {
-        guard Home.current.discoversTools else { return nil }
-        return cache.path(for: name)
-    }
-
-    /// The tool, run once to see whether it answers. Cheap after the first call.
     static func probe(_ name: String) -> Found? {
-        guard let path = path(for: name) else { return nil }
-        return Found(name: name, path: path, version: cache.version(of: name, at: path))
+        path(for: name).map { Found(name: name, path: $0, version: cache.version(of: name, at: $0)) }
     }
 
-    /// Forget what we found, so the next look goes out to the disk and the
-    /// shell again — for after someone has installed something and come back.
     static func forget() { cache.clear() }
 
-    /// Whether configured Ollama is answering, and with which models.
-    /// nil means nothing is listening: not an error, just the common case.
     static func ollamaModels() async -> [OllamaClient.Model]? {
         guard Home.current.discoversTools else { return nil }
         return try? await OllamaClient.listModels(baseURL: Config.summary().ollamaBaseURL)
     }
 
-    // MARK: - the cache
-
     private static let cache = Cache()
 
-    /// Shared mutable state behind a lock rather than an actor: every caller
-    /// here is synchronous, and making them all async to protect two
-    /// dictionaries would spread through the summarizer for nothing.
     private final class Cache: @unchecked Sendable {
         private let lock = NSLock()
         private var paths: [String: String?] = [:]
         private var versions: [String: String?] = [:]
 
         func clear() {
-            lock.lock()
-            defer { lock.unlock() }
-            paths = [:]
-            versions = [:]
+            lock.withLock {
+                paths = [:]
+                versions = [:]
+            }
         }
 
-        func path(for name: String) -> String? {
-            lock.lock()
-            if let known = paths[name] {
-                lock.unlock()
-                return known
-            }
-            lock.unlock()
+        func path(for name: String) -> String? { cached(name, in: \.paths) { Tooling.search(for: name) } }
+        func version(of name: String, at path: String) -> String? { cached(name, in: \.versions) { Tooling.askVersion(of: path) } }
 
-            let found = Tooling.search(for: name)
-
-            lock.lock()
-            paths[name] = found
-            lock.unlock()
-            return found
-        }
-
-        func version(of name: String, at path: String) -> String? {
-            lock.lock()
-            if let known = versions[name] {
-                lock.unlock()
-                return known
-            }
-            lock.unlock()
-
-            let answer = Tooling.askVersion(of: path)
-
-            lock.lock()
-            versions[name] = answer
-            lock.unlock()
-            return answer
+        private func cached(_ key: String, in map: ReferenceWritableKeyPath<Cache, [String: String?]>, compute: () -> String?) -> String? {
+            if let known = lock.withLock({ self[keyPath: map][key] }) { return known }
+            let value = compute()
+            lock.withLock { self[keyPath: map][key] = value }
+            return value
         }
     }
-
-    // MARK: - the search itself
 
     private static func search(for name: String) -> String? {
-        let fm = FileManager.default
-        if let found = (standardLocations(for: name) + bundledLocations(for: name))
-            .first(where: { fm.isExecutableFile(atPath: $0) }) {
-            return found
-        }
-        return fromLoginShell(name)
+        let candidates = [
+            Home.current.url.appendingPathComponent(".local/bin/\(name)").path,
+            "/opt/homebrew/bin/\(name)",
+            "/usr/local/bin/\(name)",
+        ] + (name == "codex" ? ["/Applications/ChatGPT.app/Contents/Resources/codex"] : [])
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) } ?? fromLoginShell(name)
     }
 
-    /// Ask the user's login shell where the tool is, because that shell is the
-    /// only thing that knows about their version manager. Interactive (`-i`)
-    /// as well as login (`-l`): on macOS zsh, homebrew's shellenv usually
-    /// lives in `.zprofile` but mise, asdf and nvm nearly always live in
-    /// `.zshrc`, which only an interactive shell reads.
-    ///
-    /// Failures here are silent and expected: a shell with a prompt that waits
-    /// for something, a shell that isn't zsh or bash, no shell at all.
     private static func fromLoginShell(_ name: String) -> String? {
-        let shell: String = {
-            if let fromEnvironment = ProcessInfo.processInfo.environment["SHELL"],
-               !fromEnvironment.isEmpty {
-                return fromEnvironment
-            }
-            // A launched app has no SHELL; the account record always has one.
-            if let record = getpwuid(getuid()), let shell = record.pointee.pw_shell {
-                return String(cString: shell)
-            }
-            return "/bin/zsh"
-        }()
-        guard FileManager.default.isExecutableFile(atPath: shell) else { return nil }
-
-        guard let output = run(
-            shell, ["-lic", "command -v \"$1\"", "_", name], timeout: 8
-        ) else { return nil }
-
-        // `command -v` prints a path, but a login shell prints whatever else
-        // the dotfiles feel like printing, so take the last line that looks
-        // like an executable rather than trusting the first.
-        let path = output
-            .split(separator: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .last { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }
-        return path
+        let envShell = ProcessInfo.processInfo.environment["SHELL"]
+        let shell = envShell.flatMap { $0.isEmpty ? nil : $0 }
+            ?? getpwuid(getuid()).flatMap { $0.pointee.pw_shell }.map { String(cString: $0) }
+            ?? "/bin/zsh"
+        let fm = FileManager.default
+        guard fm.isExecutableFile(atPath: shell),
+              let output = run(shell, ["-lic", "command -v \"$1\"", "_", name], timeout: 8) else { return nil }
+        return output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .last { $0.hasPrefix("/") && fm.isExecutableFile(atPath: $0) }
     }
 
-    /// Run it. Not "does the file exist" — the whole point of this pass is the
-    /// machine where the file exists and running it from here doesn't work.
     private static func askVersion(of path: String) -> String? {
-        guard let output = run(path, ["--version"], timeout: 20) else { return nil }
-        let line = output
-            .split(separator: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty }
-        guard let line, !line.isEmpty else { return nil }
+        guard let output = run(path, ["--version"], timeout: 20),
+              let line = output.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }).first(where: { !$0.isEmpty }) else { return nil }
         return String(line.prefix(60))
     }
 
-    /// A subprocess with a deadline and no shell in between, returning stdout
-    /// on a clean exit and nil on anything else. Deliberately quiet: every
-    /// caller here is asking a question that is allowed to be answered "no".
-    private static func run(_ executable: String, _ arguments: [String],
-                            timeout: TimeInterval) -> String? {
-        guard let result = try? Subprocess.runSync(
-            executable: executable, arguments: arguments, timeout: timeout),
-              result.status == 0 else { return nil }
+    private static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval) -> String? {
+        guard let result = try? Subprocess.runSync(executable: executable, arguments: arguments, timeout: timeout), result.status == 0 else { return nil }
         return String(decoding: result.stdout, as: UTF8.self)
     }
 }
