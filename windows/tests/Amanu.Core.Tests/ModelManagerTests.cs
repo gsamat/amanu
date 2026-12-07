@@ -37,6 +37,17 @@ public sealed class ModelManagerTests
         Assert.Equal(Path.Combine(cliDirectory, "transcribe-cli.exe"), manager.CliPath);
     }
 
+    [Fact]
+    public void Every_model_download_url_is_pinned_to_an_immutable_revision()
+    {
+        foreach (var (name, artifact) in ModelCatalog.Models)
+        {
+            Assert.DoesNotContain("/resolve/main/", artifact.Url, StringComparison.OrdinalIgnoreCase);
+            Assert.Matches(@"/resolve/[0-9a-f]{40}/", artifact.Url);
+            Assert.False(string.IsNullOrWhiteSpace(name));
+        }
+    }
+
     private sealed class RejectDownloads : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

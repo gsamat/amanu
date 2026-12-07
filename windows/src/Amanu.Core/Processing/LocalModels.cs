@@ -12,17 +12,17 @@ public static class ModelCatalog
         new Dictionary<string, DownloadArtifact>(StringComparer.OrdinalIgnoreCase)
         {
             ["nemotron-live"] = new(
-                "https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/main/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
+                "https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/53ce288f69326b415aeef030cfcb02a08a8096dd/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
                 "b94545b313b3223fda7b2857a52681da813935c2127643d1e9ff0c23d988089c",
                 751_094_240,
                 "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf"),
             ["parakeet"] = new(
-                "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q8_0.gguf",
+                "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/d8d8c32cb2017c57e5307767343e97870f8a7f53/parakeet-tdt-0.6b-v3-Q8_0.gguf",
                 "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
                 739_508_576,
                 "parakeet-tdt-0.6b-v3-Q8_0.gguf"),
             ["gigaam"] = new(
-                "https://huggingface.co/handy-computer/gigaam-v3-ctc-gguf/resolve/main/gigaam-v3-ctc-Q8_0.gguf",
+                "https://huggingface.co/handy-computer/gigaam-v3-ctc-gguf/resolve/53ac479633748119e11b049cf28bc801f0440f10/gigaam-v3-ctc-Q8_0.gguf",
                 "71e5c82890e9e243a6bd7575f129f5d1bd2c3ca3ae79aab75cfb1a6934c6a62b",
                 271_803_328,
                 "gigaam-v3-ctc-Q8_0.gguf"),

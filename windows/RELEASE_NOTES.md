@@ -1,3 +1,13 @@
+# Amanu for Windows 0.6.7
+
+- Fixed local Whisper (`whisper-large-v3-turbo-Q8_0.gguf`) model downloads failing SHA-256 verification by pinning every local model URL to its verified Hugging Face revision.
+- Fixed recordings longer than ~3 hours hitting the 4 GB RIFF WAV limit: tracks now stay plain WAV under 4 GB and roll over in place to RF64 past 4 GB, and track writers always close cleanly on faults instead of leaking memory or leaving `mic.wav` locked.
+
+## Validation
+
+- Core tests, live/track-writer tests (including RF64 rollover, crash header repair, and writer-fault disposal), installer filename/checksum checks, native MSVC runtime builds, and Microsoft Artifact Signing verification ran on the Windows GitHub Actions (`windows-2025`) release workflow.
+- Physical Windows desktop UI testing was not performed on this patch release (no UI or WASAPI capture changes were made).
+
 # Amanu for Windows 0.6.6
 
 - Local transcription now works when Windows usernames, model folders or audio paths contain Cyrillic, CJK, accented characters, spaces or emoji.
