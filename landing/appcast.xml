@@ -6,24 +6,37 @@
         <description>Updates for amanu, a local-first meeting recorder for macOS.</description>
         <language>en</language>
         <item>
-            <title>0.6.5</title>
-            <pubDate>Tue, 06 Oct 2026 05:26:42 +0000</pubDate>
+            <title>0.6.6</title>
+            <pubDate>Mon, 07 Dec 2026 05:17:47 +0000</pubDate>
             <sparkle:minimumSystemVersion>14.2</sparkle:minimumSystemVersion>
-            <description><![CDATA[<h2>amanu 0.6.5</h2>
+            <description><![CDATA[<h2>amanu 0.6.6</h2>
 <ul>
-<li>Fixed Command-V in API-key fields on macOS, including the OpenAI-compatible summary provider.</li>
-<li>Added the standard Edit menu with Cut, Copy, Paste, and Select All shortcuts for text fields.</li>
+<li>Added independent real-time dBFS segment level meters for <strong>Microphone</strong> and <strong>Other side</strong> (system audio) in the status window during recording.</li>
+<li>Added opt-in local far-side speaker diarization (<code>transcription.local_diarization</code>, Apple Silicon) via FluidAudio’s offline VBx model to split remote speakers into <code>them A</code>, <code>them B</code>, etc. without leaving the Mac.</li>
+<li>Added unified <strong>Recognition language</strong> controls (<strong>Automatic</strong> vs <strong>Fixed</strong> mode, including custom language codes) across all transcription engines, plus opt-in local Silero VAD (<code>transcription.whisper.vad</code>) for Whisper.</li>
+<li>Added <code>amanu transcribe &lt;file&gt;...</code> CLI command to transcribe standalone audio/video files to <code>.txt</code>, <code>.srt</code>, <code>.vtt</code>, or <code>--stdout</code> using your configured engine and cached by content hash without cluttering <code>~/Recordings</code> (with optional <code>--summary</code> and <code>--save-to-recordings</code>).</li>
+<li>Enabled local Whisper and GigaAM transcription on Intel Macs (CPU), while keeping Parakeet, live transcription, and local diarization gated to Apple Silicon.</li>
+<li>Choose which calendars Amanu watches under <strong>Settings → Setup → Access → Calendar → Choose Calendars…</strong>, and start matching events immediately after granting calendar access without relaunching.</li>
+<li>Automatically detect and follow iPhone calls relayed to your Mac through Apple’s call audio service (<code>avconferenced</code>).</li>
+<li>Replace a saved cloud transcription API key (AssemblyAI, OpenAI, or ElevenLabs) directly from Setup/Settings without switching your active provider.</li>
+<li>Allow the Mac to idle-sleep between meetings while keeping App Nap off and holding sleep off during recording and transcription.</li>
+<li>Added <strong>Copy summary</strong> (copies both Markdown and unstyled rich text) in Recordings, refined Russian UI wording, and fixed nested ordered list numbering in Markdown previews.</li>
+<li>Long OpenAI recordings now stream in 5-minute pause-aligned pieces in parallel with voice references carried across pieces, avoiding the 1400-second API limit.</li>
+<li>Improved microphone reliability: moved mid-session rebuilds off the main thread with a signal watchdog (preventing AirPods disconnect freezes), wrapped AVFAudio Objective-C exceptions cleanly, fixed silent capture on multichannel discrete audio interfaces (such as RME Babyface), and fixed route-change deadlocks and restart races.</li>
+<li>Improved local transcription &amp; echo cancellation: gated sub--60 dBFS digital silence in LocalVQE reference tracking, skipped digitally silent tracks before local ASR (preventing Whisper hallucinations on muted system audio), and fixed oversized Parakeet recordings, stereo downmix, live mic relay, and 16 kHz mono AAC extraction.</li>
+<li>Improved post-processing diagnostics and recovery: keep failed CLI stderr tails without echoed prompts, detect signed-out CLIs clearly, and allow retrying failed speaker naming or summaries manually from Recordings or <code>amanu process</code>.</li>
+<li>Fixed Recordings window crashes when deleting a session, right-click re-transcription targeting, speaker rename commit on focus loss, and hardened Markdown preview links, Codex MCP config parsing, LaunchServices flag filtering, secret file permissions, and release signing timestamp checks.</li>
 </ul>
 <h3>Compatibility</h3>
 <ul>
-<li>Universal binary for Apple Silicon and Intel Macs running macOS 14.2 or later. Local transcription requires Apple Silicon; Intel requires a cloud transcription key and has not been tested on physical hardware.</li>
+<li>Universal binary for Apple Silicon and Intel Macs running macOS 14.2 or later. Local Whisper and GigaAM run on both Apple Silicon and Intel CPUs; Parakeet, live transcription, and local speaker diarization require Apple Silicon. Intel support has not been tested on physical hardware.</li>
 </ul>]]></description>
             <enclosure
-                url="https://github.com/gsamat/amanu/releases/download/v0.6.5/amanu-v0.6.5-macos-universal.dmg"
-                sparkle:version="440"
-                sparkle:shortVersionString="0.6.5"
-                sparkle:edSignature="uBv5hX9yDnQfjCxJ1iPw+MqpoSEbLnc/bgSlmRYeYBnyO7wj+714zYyiMSEUfTtPQyk34kwDsCAnt2c+0cTlAA=="
-                length="24037351"
+                url="https://github.com/gsamat/amanu/releases/download/v0.6.6/amanu-v0.6.6-macos-universal.dmg"
+                sparkle:version="467"
+                sparkle:shortVersionString="0.6.6"
+                sparkle:edSignature="wb2qtumjnxI07K4hnaqufpkK6HvqIJl3LFxZc+ZBpXi163UPi+KPeMK0CGx2I1h5MZcZ2Gy5eGDMd2/jF3enBA=="
+                length="24115635"
                 type="application/octet-stream" />
         </item>
     </channel>
