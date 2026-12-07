@@ -1,7 +1,5 @@
 import whisper
 
-/// One opt-in profile, using whisper.cpp's standard Silero parameters.
-/// Keeping it separate makes the native boundary testable without ASR weights.
 enum WhisperVADParameters {
     static func apply(to params: inout whisper_full_params, modelPath: UnsafePointer<CChar>?) {
         params.vad = modelPath != nil

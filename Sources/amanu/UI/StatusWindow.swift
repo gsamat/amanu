@@ -1,147 +1,34 @@
 import AppKit
 
-/// A small ordinary window with the same controls as the menu bar.
-///
-/// It exists because the menu bar is not a dependable place to put the only
-/// control surface of a recorder. When it runs out of room macOS parks the
-/// status item off-screen — position x = −9406 on this machine — and a menu
-/// bar manager can hide it outright. The item stays clickable and completely
-/// invisible, which for a program whose whole job is "am I recording?" is the
-/// worst failure it can have.
-///
-/// So: a window you can leave in a corner, plus a Dock icon that shows the
-/// same state. The menu bar item stays too — three ways to see one truth.
 @MainActor
 final class StatusWindow {
-    var onToggle: (() -> Void)?
-    var onTogglePause: (() -> Void)?
-    var onToggleAutoRecord: (() -> Void)?
+    var onToggle: (() -> Void)?, onTogglePause: (() -> Void)?, onToggleAutoRecord: (() -> Void)?, onOpenFolder: (() -> Void)?, onShowRecordings: (() -> Void)?, onChooseImport: (() -> Void)?, onCancelImport: (() -> Void)?
     var onToggleLive: ((Bool) -> Void)?
-    var onOpenFolder: (() -> Void)?
-    var onShowRecordings: (() -> Void)?
-    var onChooseImport: (() -> Void)?
     var onImportFiles: (([URL]) -> Void)?
-    var onCancelImport: (() -> Void)?
 
-    private let panel: NSWindow
-    /// The rows, kept because the window's height is measured from them.
-    private let rows = NSStackView()
-    private let icon = NSImageView()
-    private let audioMeters = RecordingMetersView()
+    private let panel: NSWindow, rows: NSStackView, liveSection: NSStackView
+    private let icon = NSImageView(), audioMeters = RecordingMetersView(), importStatus = MediaImportStatusView()
     private let stateLabel = NSTextField(labelWithString: localised("ready", "готов"))
-    private let transcriptionLabel = NSTextField(labelWithString: "")
-    /// What is wrong with the config file, when something is — see
-    /// `Config.Problem`. Hidden, and so no row at all, the rest of the time.
-    private let configProblemLabel = NSTextField(labelWithString: "")
-    private let toggleButton = NSButton(
-        title: localised("Start recording", "Начать запись"), target: nil, action: nil)
-    private let pauseButton = NSButton(
-        title: localised("Pause", "Пауза"), target: nil, action: nil)
-    private let autoRecordCheckbox = NSButton(
-        checkboxWithTitle: localised("Record meetings automatically", "Записывать встречи автоматически"),
-        target: nil, action: nil)
-    private let decisionLabel = NSTextField(labelWithString: "")
-    private let liveCheckbox = NSButton(
-        checkboxWithTitle: localised("Live transcript", "Расшифровка на лету"),
-        target: nil, action: nil)
-    private let liveStatus = NSTextField(labelWithString: "")
-    private let liveReveal = NSButton(title: "", target: nil, action: nil)
-    private let liveText = NSTextView()
-    private let liveScroll = NSScrollView()
-    private let liveSection = NSStackView()
-    private let importStatus = MediaImportStatusView()
-
-    /// The window is deliberately small. It answers one question — am I being
-    /// recorded — and a recorder that needs a big window to say so is a worse
-    /// recorder. The live transcript is the one thing that needs room, so it
-    /// borrows it while it runs and gives it back afterwards.
-    ///
-    /// The height here is only where the window starts. What is in it comes
-    /// and goes — the transcription line, the line saying why it is not
-    /// recording, the live section — so the height it actually needs is
-    /// measured; see `fittingHeight`.
-    private static let compactSize = NSSize(width: 320, height: 312)
-    private static let expandedHeight: CGFloat = 460
-    private var liveTextVisible = false
-    private var heightBeforeLive: CGFloat?
-    private var liveRevealedAfterStop = false
+    private let transcriptionLabel = StatusWindow.metaLabel(true), configProblemLabel = StatusWindow.metaLabel(true, color: .systemOrange), decisionLabel = StatusWindow.metaLabel(true), liveStatus = StatusWindow.metaLabel()
+    private let toggleButton = StatusWindow.button(localised("Start recording", "Начать запись"), #selector(StatusWindow.toggleClicked))
+    private let pauseButton = StatusWindow.button(localised("Pause", "Пауза"), #selector(StatusWindow.pauseClicked))
+    private let autoRecordCheckbox = StatusWindow.button(localised("Record meetings automatically", "Записывать встречи автоматически"), #selector(StatusWindow.autoRecordClicked), check: true)
+    private let liveCheckbox = StatusWindow.button(localised("Live transcript", "Расшифровка на лету"), #selector(StatusWindow.liveClicked), check: true)
+    private let liveReveal = StatusWindow.button("", #selector(StatusWindow.liveRevealClicked), bordered: false, id: "live-reveal")
+    private let liveText = NSTextView(), liveScroll = NSScrollView()
+    private static let compactSize = NSSize(width: 320, height: 312), expandedHeight: CGFloat = 460
+    private var liveTextVisible = false, liveRevealedAfterStop = false, heightBeforeLive: CGFloat?
 
     init() {
-        panel = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: Self.compactSize.width,
-                                height: Self.compactSize.height),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
+        panel = NSWindow(contentRect: NSRect(origin: .zero, size: Self.compactSize), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         panel.title = "amanu"
-        // An ordinary window at the ordinary level: it goes behind whatever
-        // you bring forward, like everything else. State that must be visible
-        // without hunting for a window is the Dock icon's job — it turns red
-        // while recording — so this one doesn't need to sit on top of your
-        // work all day.
-        panel.level = .normal
-        panel.hidesOnDeactivate = false
-        // Closing must hide, not destroy: the Dock icon reopens this window.
         panel.isReleasedWhenClosed = false
         panel.minSize = Self.compactSize
-
         stateLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium).tabularFigures
-        transcriptionLabel.font = .systemFont(ofSize: 11)
-        transcriptionLabel.textColor = .secondaryLabelColor
-        transcriptionLabel.lineBreakMode = .byTruncatingTail
-        decisionLabel.font = .systemFont(ofSize: 11)
-        decisionLabel.textColor = .secondaryLabelColor
-        decisionLabel.lineBreakMode = .byTruncatingTail
-        // Both start with nothing to say and are told later — the
-        // transcription line, on a Mac with nothing to transcribe, is never
-        // told at all. An empty label is still a row: it left a blank line
-        // under the state and 22 points of window paying for it.
-        transcriptionLabel.isHidden = true
-        decisionLabel.isHidden = true
-        configProblemLabel.font = .systemFont(ofSize: 11)
-        configProblemLabel.textColor = .systemOrange
-        configProblemLabel.lineBreakMode = .byTruncatingTail
-        configProblemLabel.isHidden = true
-
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant: 18),
-            icon.heightAnchor.constraint(equalToConstant: 18),
-        ])
-
-        for button in [toggleButton, pauseButton] {
-            button.bezelStyle = .rounded
-            button.target = self
-        }
-        toggleButton.action = #selector(toggleClicked)
-        pauseButton.action = #selector(pauseClicked)
         pauseButton.isEnabled = false
-
-        autoRecordCheckbox.target = self
-        autoRecordCheckbox.action = #selector(autoRecordClicked)
-
-        liveCheckbox.target = self
-        liveCheckbox.action = #selector(liveClicked)
-        liveCheckbox.isEnabled = true
-        liveStatus.font = .systemFont(ofSize: 11)
-        liveStatus.textColor = .secondaryLabelColor
-        liveStatus.lineBreakMode = .byTruncatingTail
-
-        // The way back to a transcript the end of the recording folded away.
-        // It sits where the status line does: a recording that has stopped
-        // has no status to report, so the row has the space free.
-        liveReveal.isBordered = false
-        liveReveal.target = self
-        liveReveal.action = #selector(liveRevealClicked)
         liveReveal.isHidden = true
-        // Named so the suite that walks this window can click it. Finding it
-        // by the words on it would be finding it by the very thing under
-        // test — translate them and the click silently stops happening.
-        liveReveal.identifier = NSUserInterfaceItemIdentifier("live-reveal")
-        setRevealTitle(showing: false)
-
         liveText.isEditable = false
         liveText.isSelectable = true
         liveText.drawsBackground = false
@@ -157,347 +44,163 @@ final class StatusWindow {
         liveScroll.drawsBackground = false
         liveScroll.borderType = .bezelBorder
         liveScroll.isHidden = true
-
-        let liveHeader = NSStackView(views: [liveCheckbox, NSView(), liveStatus, liveReveal])
-        liveHeader.orientation = .horizontal
-        liveHeader.spacing = 8
-        liveSection.setViews([liveHeader, liveScroll], in: .top)
-        liveSection.orientation = .vertical
-        liveSection.alignment = .leading
-        liveSection.spacing = 6
-        // Slack in the window belongs at the bottom of it, not inside the
-        // last row. A nested stack hugs its contents loosely, so a window
-        // with room to spare handed the spare room to this one, and the
-        // checkbox floated up out of the corner it belongs in and into the
-        // Manage recordings button. It only gives when it has a transcript
-        // to show; `showLiveText` says when that is.
+        liveSection = SetupLayout.stack([SetupLayout.stack([liveCheckbox, NSView(), liveStatus, liveReveal], .horizontal, alignment: .centerY, spacing: 8), liveScroll], spacing: 6)
         liveSection.setContentHuggingPriority(.required, for: .vertical)
-        // The live transcript runs a local streaming model. On an Intel Mac
-        // there is none, so the checkbox would be an offer that turns itself
-        // back off — hidden instead, and the window stays compact.
         liveSection.isHidden = !Platform.supportsLocalModels
-
-        let openFolder = NSButton(
-            title: localised("Open recordings folder", "Открыть папку записей"),
-            target: self, action: #selector(openFolderClicked))
-        openFolder.bezelStyle = .rounded
-
-        let manage = NSButton(
-            title: localised("Manage recordings…", "Управление записями…"),
-            target: self, action: #selector(showRecordingsClicked))
-        manage.bezelStyle = .rounded
-
-        let importButton = NSButton(
-            title: localised("Import…", "Импортировать…"),
-            target: self, action: #selector(chooseImportClicked))
-        importButton.bezelStyle = .rounded
-        importButton.identifier = NSUserInterfaceItemIdentifier("choose-media-import")
-
-        let header = NSStackView(views: [icon, stateLabel])
-        header.orientation = .horizontal
-        header.spacing = 6
-
-        let buttons = NSStackView(views: [toggleButton, pauseButton])
-        buttons.orientation = .horizontal
+        let footerButtons = [
+            (localised("Import…", "Импортировать…"), #selector(chooseImportClicked), "choose-media-import"),
+            (localised("Open recordings folder", "Открыть папку записей"), #selector(openFolderClicked), nil),
+            (localised("Manage recordings…", "Управление записями…"), #selector(showRecordingsClicked), nil),
+        ].map { Self.button($0.0, $0.1, id: $0.2) }
+        let buttons = SetupLayout.stack([toggleButton, pauseButton], .horizontal, alignment: .centerY, spacing: 8)
         buttons.distribution = .fillEqually
-        buttons.spacing = 8
-
-        importStatus.onCancel = { [weak self] in self?.onCancelImport?() }
-        rows.setViews([
-            header, audioMeters, configProblemLabel, transcriptionLabel, buttons, autoRecordCheckbox, decisionLabel,
-            importStatus, importButton, openFolder, manage, liveSection,
-        ], in: .top)
-        rows.orientation = .vertical
-        rows.alignment = .leading
-        rows.spacing = 8
+        rows = SetupLayout.stack([SetupLayout.stack([icon, stateLabel], .horizontal, alignment: .centerY, spacing: 6), audioMeters, configProblemLabel, transcriptionLabel, buttons, autoRecordCheckbox, decisionLabel, importStatus] + footerButtons + [liveSection], spacing: 8)
         rows.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
         rows.translatesAutoresizingMaskIntoConstraints = false
-
-        // The rows live in a plain view rather than being the window's own
-        // content view. A stack view put there directly is sized by its own
-        // constraints instead of by the window, and the two can then disagree
-        // — a running copy was found with its rows laid out for a window 22
-        // points shorter than the one they were in, unmoved by resizing it —
-        // which is the state that draws one row over another. An ordinary
-        // view resizes with the window, always, and the rows hang from its
-        // top edge.
         let container = MediaDropView()
-        container.onFiles = { [weak self] urls in self?.onImportFiles?(urls) }
         container.addSubview(rows)
         panel.contentView = container
-
-        // Buttons and the one-line statuses stretch to the window's width; a
-        // long "why isn't it recording" line then truncates instead of
-        // resizing the window on every tick.
+        ([toggleButton, pauseButton, autoRecordCheckbox, liveCheckbox, liveReveal] + footerButtons).forEach { $0.target = self }
+        setRevealTitle(showing: false)
+        importStatus.onCancel = { [weak self] in self?.onCancelImport?() }
+        container.onFiles = { [weak self] urls in self?.onImportFiles?(urls) }
         let fill = rows.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-        // Weak on purpose: the rows reach the bottom of a window with room to
-        // spare, which is how the live transcript grows into one, and this
-        // gives way rather than squeezing the rows together in a window with
-        // none. Too short a window then shows fewer rows; it never shows two
-        // in the same place.
         fill.priority = .defaultLow
         NSLayoutConstraint.activate([
-            rows.topAnchor.constraint(equalTo: container.topAnchor),
-            rows.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            rows.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            fill,
-            audioMeters.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
-            buttons.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
-            transcriptionLabel.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
-            configProblemLabel.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
-            decisionLabel.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
-            importStatus.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
-            importButton.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
-            openFolder.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
-            manage.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
-            liveSection.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
-            liveScroll.widthAnchor.constraint(equalTo: liveSection.widthAnchor),
-            liveScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
-        ])
-
+            icon.widthAnchor.constraint(equalToConstant: 18), icon.heightAnchor.constraint(equalToConstant: 18),
+            rows.topAnchor.constraint(equalTo: container.topAnchor), rows.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            rows.trailingAnchor.constraint(equalTo: container.trailingAnchor), fill,
+            liveScroll.widthAnchor.constraint(equalTo: liveSection.widthAnchor), liveScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
+        ] + ([audioMeters, buttons, transcriptionLabel, configProblemLabel, decisionLabel, importStatus] + footerButtons + [liveSection]).map { $0.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32) })
         panel.setFrameAutosaveName("amanu.status")
         if panel.frame.origin == .zero { panel.center() }
-        // The autosaved frame remembers whatever height the window last had —
-        // including the tall one it takes while a live transcript is running.
-        // Idle, it opens compact again; the position is still remembered.
-        let compactFrame = panel.frameRect(forContentRect: NSRect(origin: .zero, size: Self.compactSize))
-        resize(to: compactFrame.height)
+        resize(to: panel.frameRect(forContentRect: NSRect(origin: .zero, size: Self.compactSize)).height)
         update(state: .idle, elapsed: nil)
     }
 
+    private static func metaLabel(_ hidden: Bool = false, color: NSColor = .secondaryLabelColor) -> NSTextField {
+        let label = NSTextField(labelWithString: "")
+        label.font = .systemFont(ofSize: 11)
+        label.textColor = color
+        label.lineBreakMode = .byTruncatingTail
+        label.isHidden = hidden
+        return label
+    }
+    private static func button(_ title: String, _ action: Selector, check: Bool = false, bordered: Bool = true, id: String? = nil) -> NSButton {
+        let b = check ? NSButton(checkboxWithTitle: title, target: nil, action: action) : NSButton(title: title, target: nil, action: action)
+        if !check && bordered { b.bezelStyle = .rounded }
+        if !bordered { b.isBordered = false }
+        if let id { b.identifier = .init(id) }
+        return b
+    }
+
+    var view: NSView? { panel.contentView }
+    var rowsView: NSStackView { rows }
+    var isVisible: Bool { panel.isVisible }
+    var wantsAudioLevels: Bool { panel.isVisible && !panel.isMiniaturized }
+    func show() { panel.orderFront(nil) }
+    func hide() { panel.orderOut(nil) }
+    func updateAudioLevels(mic: Float?, system: Float?) { audioMeters.update(mic: mic, system: system) }
+    func updateLivePreference(enabled: Bool) { liveCheckbox.state = enabled ? .on : .off }
+    func bringToFront() {
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+    }
     func updateImport(_ update: MediaImportCoordinator.Update) {
         if !panel.isVisible { bringToFront() }
         importStatus.update(update)
         growToFitContent()
     }
-
     func finishImport(_ result: MediaImportCoordinator.Result) {
         importStatus.finish(result)
         growToFitContent()
     }
 
-    /// Bring the window up. orderFront rather than makeKey: at login this
-    /// runs unattended, and a window that grabs the keyboard while you're
-    /// typing is its own kind of rude. Clicking the Dock icon activates the
-    /// app anyway, which brings it properly forward.
-    func show() {
-        panel.orderFront(nil)
-    }
-
-    /// Bring the window up in front of everything, for someone who has just
-    /// asked for it by name — the menu item, a second launch, a notification.
-    ///
-    /// `show` is not enough on its own: ordering a window front while the app
-    /// is in the background moves it only within amanu's own layer, so a
-    /// window that was merely behind Safari stays behind Safari and the menu
-    /// item reads as having done nothing at all.
-    func bringToFront() {
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
-    }
-
-    /// What the window has in it, for the suite that builds it in both
-    /// languages and looks for a sentence left behind in one of them.
-    var view: NSView? { panel.contentView }
-
-    /// The rows themselves, for a test that measures where they ended up.
-    var rowsView: NSStackView { rows }
-
-    var isVisible: Bool { panel.isVisible }
-
-    var wantsAudioLevels: Bool { panel.isVisible && !panel.isMiniaturized }
-
-    func updateAudioLevels(mic: Float?, system: Float?) {
-        audioMeters.update(mic: mic, system: system)
-    }
-
-    func hide() {
-        panel.orderOut(nil)
-    }
-
     func update(state: MenuBarController.State, elapsed: String?) {
-        let recording = state != .idle
-        icon.image = FeatherIcon.image(
-            size: 18,
-            color: FeatherIcon.color(recording: recording, paused: state == .paused)
-        )
-        switch state {
-        case .idle:
-            stateLabel.stringValue = localised("ready", "готов")
-            stateLabel.textColor = .labelColor
-            toggleButton.title = localised("Start recording", "Начать запись")
-            pauseButton.title = localised("Pause", "Пауза")
-            pauseButton.isEnabled = false
-        case .recording:
-            stateLabel.stringValue =
-                localised("● recording · ", "● запись · ") + (elapsed ?? "0:00")
-            stateLabel.textColor = .systemRed
-            toggleButton.title = localised("Stop recording", "Остановить запись")
-            pauseButton.title = localised("Pause", "Пауза")
-            pauseButton.isEnabled = true
-        case .paused:
-            stateLabel.stringValue =
-                localised("❙❙ paused · ", "❙❙ пауза · ") + (elapsed ?? "0:00")
-            stateLabel.textColor = .systemOrange
-            toggleButton.title = localised("Stop recording", "Остановить запись")
-            pauseButton.title = localised("Resume", "Продолжить")
-            pauseButton.isEnabled = true
+        icon.image = FeatherIcon.image(size: 18, color: FeatherIcon.color(recording: state != .idle, paused: state == .paused))
+        let time = elapsed ?? "0:00"
+        let (text, color, toggle, pause, canPause): (String, NSColor?, String, String, Bool) = switch state {
+        case .idle: (localised("ready", "готов"), .labelColor, localised("Start recording", "Начать запись"), localised("Pause", "Пауза"), false)
+        case .recording: (localised("● recording · ", "● запись · ") + time, .systemRed, localised("Stop recording", "Остановить запись"), localised("Pause", "Пауза"), true)
+        case .paused: (localised("❙❙ paused · ", "❙❙ пауза · ") + time, .systemOrange, localised("Stop recording", "Остановить запись"), localised("Resume", "Продолжить"), true)
         }
+        (stateLabel.stringValue, stateLabel.textColor, toggleButton.title, pauseButton.title, pauseButton.isEnabled) = (text, color, toggle, pause, canPause)
         audioMeters.setActive(state == .recording)
     }
 
-    func updateTranscription(_ text: String?) {
-        transcriptionLabel.stringValue = text ?? ""
-        transcriptionLabel.isHidden = text?.isEmpty != false
+    private func setNote(_ label: NSTextField, _ text: String?, hidden: Bool) {
+        label.stringValue = text ?? ""
+        label.isHidden = hidden
         growToFitContent()
     }
-
-    /// The config file's problem in one line, or nil when it has none.
+    func updateTranscription(_ text: String?) { setNote(transcriptionLabel, text, hidden: text?.isEmpty != false) }
     func updateConfigProblem(_ headline: String?) {
-        configProblemLabel.stringValue = headline ?? ""
         configProblemLabel.toolTip = headline
-        configProblemLabel.isHidden = headline == nil
-        growToFitContent()
+        setNote(configProblemLabel, headline, hidden: headline == nil)
     }
-
     func updateAutoRecord(enabled: Bool, decision: String?) {
         autoRecordCheckbox.state = enabled ? .on : .off
-        decisionLabel.stringValue = decision ?? ""
-        decisionLabel.isHidden = !enabled || decision == nil
-        growToFitContent()
+        setNote(decisionLabel, decision, hidden: !enabled || decision == nil)
     }
 
     func updateLive(_ snapshot: LiveTranscriptionCoordinator.Snapshot) {
-        if snapshot.isRecording {
-            liveCheckbox.state = snapshot.isEnabled ? .on : .off
-        }
+        if snapshot.isRecording { liveCheckbox.state = snapshot.isEnabled ? .on : .off }
         liveStatus.stringValue = switch snapshot.status {
         case .idle: ""
         case .paused: localised("off", "выключена")
         case .loading: localised("loading model…", "загружаю модель…")
         case .live: localised("on this Mac", "на этом маке")
         case .modelMissing: localised("model not downloaded", "модель не скачана")
-        case .overloaded:
-            localised("stopped — Mac couldn't keep up", "остановлена — мак не успевает")
+        case .overloaded: localised("stopped — Mac couldn't keep up", "остановлена — мак не успевает")
         case .error(let message): localised("stopped — ", "остановлена — ") + message
         }
-
         let rendered = NSMutableAttributedString()
         for entry in snapshot.entries {
             switch entry {
-            case .resumed:
-                rendered.append(NSAttributedString(
-                    string: localised(
-                        "\n— live transcript resumed —\n\n",
-                        "\n— расшифровка продолжена —\n\n"),
-                    attributes: [
-                        .font: NSFont.systemFont(ofSize: 11),
-                        .foregroundColor: NSColor.secondaryLabelColor,
-                    ]))
-            case .speech(let block):
-                rendered.append(NSAttributedString(
-                    string: "\(block.speaker.label)  ",
-                    attributes: [
-                        .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-                        .foregroundColor: NSColor.labelColor,
-                    ]))
-                rendered.append(NSAttributedString(
-                    string: block.text + "\n\n",
-                    attributes: [
-                        .font: NSFont.systemFont(ofSize: 12),
-                        .foregroundColor: block.isProvisional
-                            ? NSColor.secondaryLabelColor : NSColor.labelColor,
-                    ]))
+            case .resumed: rendered.append(.init(string: localised("\n— live transcript resumed —\n\n", "\n— расшифровка продолжена —\n\n"), attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+            case .speech(let b):
+                rendered.append(.init(string: "\(b.speaker.label)  ", attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.labelColor]))
+                rendered.append(.init(string: b.text + "\n\n", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: b.isProvisional ? NSColor.secondaryLabelColor : NSColor.labelColor]))
             }
         }
-
-        let documentHeight = liveText.layoutManager?.usedRect(
-            for: liveText.textContainer!).height ?? 0
-        let visibleBottom = liveScroll.contentView.bounds.maxY
-        let wasAtBottom = documentHeight - visibleBottom < 24
+        let atBottom = (liveText.layoutManager?.usedRect(for: liveText.textContainer!).height ?? 0) - liveScroll.contentView.bounds.maxY < 24
         liveText.textStorage?.setAttributedString(rendered)
-        if wasAtBottom { liveText.scrollToEndOfDocument(nil) }
+        if atBottom { liveText.scrollToEndOfDocument(nil) }
         if snapshot.isRecording { liveRevealedAfterStop = false }
-        let visibility = Self.liveTextVisibility(
-            for: snapshot, revealed: liveRevealedAfterStop)
-        showLiveText(visibility.showsTranscript)
-        liveReveal.isHidden = !visibility.showsRevealLink
+        let vis = Self.liveTextVisibility(for: snapshot, revealed: liveRevealedAfterStop)
+        showLiveText(vis.showsTranscript)
+        liveReveal.isHidden = !vis.showsRevealLink
         growToFitContent()
     }
 
-    struct LiveTextVisibility: Equatable, Sendable {
-        var showsTranscript: Bool
-        var showsRevealLink: Bool
-    }
-
-    /// An empty bordered box under a failed or idle live section is just a
-    /// hole in the window: while recording, show it once there is text or
-    /// text is on its way. The end of the recording folds it away again — the
-    /// meeting is over, and a status window has no reason to stay tall for a
-    /// transcript nobody is reading any more — but the text is still there
-    /// behind a link until the next recording clears it.
-    nonisolated static func liveTextVisibility(
-        for snapshot: LiveTranscriptionCoordinator.Snapshot,
-        revealed: Bool
-    ) -> LiveTextVisibility {
+    struct LiveTextVisibility: Equatable, Sendable { var showsTranscript: Bool, showsRevealLink: Bool }
+    nonisolated static func liveTextVisibility(for snapshot: LiveTranscriptionCoordinator.Snapshot, revealed: Bool) -> LiveTextVisibility {
         let hasText = !snapshot.entries.isEmpty
-        let expecting = snapshot.status == .loading || snapshot.status == .live
-        guard !snapshot.isRecording else {
-            return LiveTextVisibility(
-                showsTranscript: hasText || expecting, showsRevealLink: false)
-        }
-        return LiveTextVisibility(
-            showsTranscript: hasText && revealed, showsRevealLink: hasText)
+        return snapshot.isRecording ? .init(showsTranscript: hasText || snapshot.status == .loading || snapshot.status == .live, showsRevealLink: false) : .init(showsTranscript: hasText && revealed, showsRevealLink: hasText)
     }
 
-    /// Grow only on the way in, and only from a compact window: someone who
-    /// has dragged this taller keeps their size, and the height they get back
-    /// when live stops is the one the window had before it expanded.
     private func showLiveText(_ visible: Bool) {
         guard visible != liveTextVisible else { return }
         liveTextVisible = visible
         liveScroll.isHidden = !visible
         liveSection.setContentHuggingPriority(visible ? .defaultLow : .required, for: .vertical)
         setRevealTitle(showing: visible)
-
+        panel.minSize = visible ? NSSize(width: Self.compactSize.width, height: 320) : Self.compactSize
         if visible {
-            panel.minSize = NSSize(width: Self.compactSize.width, height: 320)
             guard panel.frame.height < Self.expandedHeight else { return }
             heightBeforeLive = panel.frame.height
             resize(to: Self.expandedHeight)
-        } else {
-            panel.minSize = Self.compactSize
-            guard let restored = heightBeforeLive else { return }
+        } else if let restored = heightBeforeLive {
             heightBeforeLive = nil
-            guard panel.frame.height > restored else { return }
-            resize(to: restored)
+            if panel.frame.height > restored { resize(to: restored) }
         }
     }
 
-    /// The shortest window that holds what is in it now.
-    ///
-    /// Measured rather than assumed, because the constants above know nothing
-    /// about the rows that come and go, and the window kept being asked for a
-    /// frame shorter than its own content: 210 points of window for the 234
-    /// points of rows there are once both one-line statuses are on screen.
-    /// What comes of asking is the live transcript's checkbox drawn across
-    /// the Manage recordings button.
     private var fittingHeight: CGFloat {
         rows.layoutSubtreeIfNeeded()
-        return panel.frameRect(
-            forContentRect: NSRect(origin: .zero, size: rows.fittingSize)).height
+        return panel.frameRect(forContentRect: NSRect(origin: .zero, size: rows.fittingSize)).height
     }
-
-    /// Grow to whatever a row that has just appeared needs. Only grow: the
-    /// window shrinks when the live transcript folds away, which has a height
-    /// to give back, and not every time a one-line status comes and goes.
-    private func growToFitContent() {
-        guard panel.frame.height < fittingHeight else { return }
-        resize(to: fittingHeight)
-    }
-
-    /// Keep the title bar where it is: a window that grows downward off the
-    /// screen edge is how a status window ends up half-visible.
+    private func growToFitContent() { if panel.frame.height < fittingHeight { resize(to: fittingHeight) } }
     private func resize(to height: CGFloat) {
         let height = max(height, fittingHeight)
         guard height != panel.frame.height else { return }
@@ -506,23 +209,8 @@ final class StatusWindow {
         frame.size.height = height
         panel.setFrame(frame, display: true, animate: panel.isVisible)
     }
-
-    /// Both halves are short on purpose. "Показать расшифровку" beside the
-    /// Russian checkbox comes to 293 points of the 288 the row has, and a
-    /// truncated link is worse than a shorter word.
     private func setRevealTitle(showing visible: Bool) {
-        liveReveal.attributedTitle = NSAttributedString(
-            string: visible
-                ? localised("Hide", "Скрыть")
-                : localised("Show transcript", "Показать"),
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 11),
-                .foregroundColor: NSColor.linkColor,
-            ])
-    }
-
-    func updateLivePreference(enabled: Bool) {
-        liveCheckbox.state = enabled ? .on : .off
+        liveReveal.attributedTitle = NSAttributedString(string: visible ? localised("Hide", "Скрыть") : localised("Show transcript", "Показать"), attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.linkColor])
     }
 
     @objc private func toggleClicked() { onToggle?() }

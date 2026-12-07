@@ -1,11 +1,6 @@
 import ArgumentParser
 import Foundation
 
-/// `amanu analytics` — what is being sent, and the switch.
-///
-/// The identifier is printed because it is the only way somebody can ask for
-/// their own data to be removed: it is the whole of what the server knows
-/// them by, and nobody can be expected to guess a UUID they never saw.
 struct AnalyticsCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "analytics",
@@ -16,49 +11,36 @@ struct AnalyticsCommand: ParsableCommand {
     var state: String?
 
     func run() throws {
-        // Said before anything else, because a switch that cannot be saved is
-        // a switch that did nothing. Off is what a broken file already means,
-        // so there is nothing to refuse there beyond the saving.
         if state != nil, let reason = Config.unreadableReason {
-            throw ValidationError(
-                "\(Config.path.path) can't be read (\(reason)), so nothing can be saved in it. "
-                    + "Fix it or move it aside, then run this again. Until then analytics is off.")
+            throw ValidationError("\(Config.path.path) can't be read (\(reason)), so nothing can be saved in it. Fix it or move it aside, then run this again. Until then analytics is off.")
         }
         if let state {
             switch state.lowercased() {
-            case "on":
-                // Cleared rather than written: the default is on, and a config
-                // file that only holds what you changed keeps reading as a
-                // list of decisions.
-                Config.update(path: ["analytics"], value: nil)
+            case "on": Config.update(path: ["analytics"], value: nil)
             case "off":
                 Config.update(path: ["analytics"], value: false)
                 try? FileManager.default.removeItem(at: AnalyticsSink.defaultStore)
-            default:
-                throw ValidationError("say `on` or `off`.")
+            default: throw ValidationError("say `on` or `off`.")
             }
         }
 
         let on = AnalyticsIdentity.isEnabled()
-        // Started before the identifier is printed, because printing it makes
-        // the file, and the missing file is what `installed` is waiting for —
-        // asking a question about analytics should not silently answer it.
         if on { Analytics.start(surface: .cli) }
         defer { if on { Analytics.flushOnExit() } }
 
-        print(on ? "analytics: on" : "analytics: off")
+        var lines = [on ? "analytics: on" : "analytics: off"]
         if on {
-            print("identifier: \(AnalyticsIdentity.identifier())")
-            print("sent to:    \(AnalyticsSink.Endpoint.url.absoluteString)")
+            lines += ["identifier: \(AnalyticsIdentity.identifier())", "sent to:    \(AnalyticsSink.Endpoint.url.absoluteString)"]
         }
-        print("")
-        print("Every event and property is listed in docs/analytics.md.")
-        print("Recordings, transcripts, summaries and their names are never sent,")
-        print("and no address is stored at the other end.")
+        lines += [
+            "",
+            "Every event and property is listed in docs/analytics.md.",
+            "Recordings, transcripts, summaries and their names are never sent,",
+            "and no address is stored at the other end.",
+        ]
         if on {
-            print("")
-            print("To be forgotten there, quote the identifier above.")
-            print("To forget it here:  rm ~/.config/amanu/analytics*.json")
+            lines += ["", "To be forgotten there, quote the identifier above.", "To forget it here:  rm ~/.config/amanu/analytics*.json"]
         }
+        print(lines.joined(separator: "\n"))
     }
 }

@@ -1,11 +1,3 @@
-import Foundation
-
-/// The user-editable instructions that shape `summary.md`.
-///
-/// Kept apart from `Summarizer` so the settings schema can show the exact
-/// instructions that an untouched installation sends to a model. The default
-/// is a real field value in the window rather than a shortened example: a
-/// person editing a template needs a useful starting point, not a blank page.
 enum SummaryTemplate {
     static let `default` = """
     Below is a meeting transcript with speaker labels.

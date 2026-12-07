@@ -1,143 +1,47 @@
 import AppKit
 
-/// The grid and type scale of the setup form, in one place.
-///
-/// Everything in that form is one of four shapes — a section, a list of
-/// rows, a row, or a card — and every one of them used to carry its own
-/// hand-written insets and font sizes. Sizes chosen a few lines apart drift,
-/// and a window whose rows are 9pt tall in one box and 13pt in the next looks
-/// like it was assembled rather than designed.
-///
-/// So the numbers live here and the form asks for shapes.
-@MainActor
-enum SetupLayout {
-    /// The window's own margin, and the distance between two sections. A
-    /// section is closer to its own heading than to its neighbours — that
-    /// proximity is what makes the grouping readable without more borders.
-    static let gutter: CGFloat = 24
-    static let sectionGap: CGFloat = 30
-    static let headerGap: CGFloat = 8
-    static let groupGap: CGFloat = 16
-    static let cardGap: CGFloat = 12
-    static let corner: CGFloat = 10
-
-    static let rowInsets = NSEdgeInsets(top: 13, left: 14, bottom: 13, right: 14)
-    static let cardInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
-
-    /// The least a row may be. Two rows carrying one line each have to come
-    /// out the same height, and before this they did not: the height followed
-    /// the flexible gap below, which is constrained in neither direction, so
-    /// the row that still had a button came out 44pt and its neighbours 36pt.
-    /// Everything in a row is aligned to the top, so those eight points landed
-    /// under the text and read as a wider gap above the row beneath — which is
-    /// how the Calendar row came to look further from its neighbour than the
-    /// rest of the list.
-    static let rowHeight: CGFloat = 44
-
-    /// Four sizes, each with one job: a muted label for the group, the line
-    /// you read, the line that explains it, and the machine's own report.
-    static let sectionFont = NSFont.systemFont(ofSize: 12, weight: .medium)
-    static let titleFont = NSFont.systemFont(ofSize: 14)
-    static let detailFont = NSFont.systemFont(ofSize: 12)
-    static let statusFont = NSFont.systemFont(ofSize: 11)
+@MainActor enum SetupLayout {
+    static let gutter: CGFloat = 24, sectionGap: CGFloat = 30, headerGap: CGFloat = 8, groupGap: CGFloat = 16, cardGap: CGFloat = 12, corner: CGFloat = 10, rowHeight: CGFloat = 44
+    static let rowInsets = NSEdgeInsets(top: 13, left: 14, bottom: 13, right: 14), cardInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
+    static let sectionFont = NSFont.systemFont(ofSize: 12, weight: .medium), titleFont = NSFont.systemFont(ofSize: 14), detailFont = NSFont.systemFont(ofSize: 12), statusFont = NSFont.systemFont(ofSize: 11)
     static var monoFont: NSFont { .monospacedSystemFont(ofSize: 13, weight: .regular) }
 
-    // MARK: - labels
-
-    static func title(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = titleFont
-        return label
-    }
-
-    static func detail(_ text: String, lines: Int = 3, width: CGFloat = 460) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = detailFont
-        label.textColor = .secondaryLabelColor
-        label.lineBreakMode = .byWordWrapping
-        label.maximumNumberOfLines = lines
-        label.preferredMaxLayoutWidth = width
-        return label
-    }
-
-    static func status(_ text: String = "") -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = statusFont
-        label.textColor = .secondaryLabelColor
-        label.lineBreakMode = .byTruncatingTail
-        return label
-    }
-
-    // MARK: - shapes
-
-    /// A heading and what it heads, kept together. `leading` is for a control
-    /// that governs the whole section — the Summaries switch — which sits
-    /// before the words for the same reason a light switch sits beside a door.
+    static func title(_ text: String) -> NSTextField { label(text, font: titleFont) }
+    static func detail(_ text: String, lines: Int = 3, width: CGFloat = 460) -> NSTextField { label(text, font: detailFont, color: .secondaryLabelColor, breakMode: .byWordWrapping, lines: lines, width: width) }
+    static func status(_ text: String = "") -> NSTextField { label(text, font: statusFont, color: .secondaryLabelColor, breakMode: .byTruncatingTail) }
     static func section(_ name: String, leading: NSView? = nil, content: NSView) -> NSView {
-        let label = NSTextField(labelWithString: name)
-        label.font = sectionFont
-        label.textColor = .secondaryLabelColor
-
-        // A switch that governs the section is named by the section.
-        if let toggle = leading as? NSSwitch { toggle.setAccessibilityLabel(name) }
-        let heading = NSStackView(views: leading.map { [$0, label] } ?? [label])
-        heading.orientation = .horizontal
-        heading.alignment = .centerY
-        heading.spacing = 10
-
-        let stack = NSStackView(views: [heading, content])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = headerGap
-        content.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        return stack
+        (leading as? NSSwitch)?.setAccessibilityLabel(name)
+        let heading = stack(([leading, label(name, font: sectionFont, color: .secondaryLabelColor)] as [NSView?]).compactMap { $0 }, .horizontal, alignment: .centerY, spacing: 10)
+        let s = stack([heading, content], spacing: headerGap)
+        content.widthAnchor.constraint(equalTo: s.widthAnchor).isActive = true
+        return s
     }
-
-    /// Several things under one heading, each as wide as the section.
     static func group(_ views: [NSView], spacing: CGFloat = groupGap) -> NSView {
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = spacing
-        for view in views {
-            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        }
-        return stack
+        let s = stack(views, spacing: spacing)
+        views.forEach { $0.widthAnchor.constraint(equalTo: s.widthAnchor).isActive = true }
+        return s
     }
-
-    /// Rows in a bordered container with hairlines between them — the shape
-    /// macOS uses everywhere for a list of settings.
     static func box(_ rows: [NSView]) -> NSView {
-        let stack = Box()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 0
-        stack.wantsLayer = true
-        stack.layer?.borderWidth = 1
-        stack.layer?.cornerRadius = corner
-        stack.retint()
-
-        for (index, row) in rows.enumerated() {
-            if index > 0 { stack.addArrangedSubview(hairline()) }
-            stack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        let s = Box()
+        s.orientation = .vertical
+        s.alignment = .leading
+        s.spacing = 0
+        s.wantsLayer = true
+        s.layer?.borderWidth = 1
+        s.layer?.cornerRadius = corner
+        s.retint()
+        for (i, row) in rows.enumerated() {
+            if i > 0 { s.addArrangedSubview(hairline()) }
+            s.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: s.widthAnchor).isActive = true
         }
-        return stack
+        return s
     }
-
-    /// The gap that pushes whatever follows it to the trailing edge. It has
-    /// no intrinsic size of its own, so it is pinned flat: left free it takes
-    /// the height of the row with it, and the row stops describing its
-    /// content. Only the horizontal stretch is wanted here.
     static func spacer() -> NSView {
         let view = NSView()
         view.heightAnchor.constraint(equalToConstant: 0).isActive = true
         return view
     }
-
-    /// A form in a scroll view. Pinned to the clip view on three sides: the
-    /// height stays intrinsic, which is what makes the thing scroll rather
-    /// than squash itself into whatever room the window has.
     static func scroller(around form: NSView) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -153,7 +57,6 @@ enum SetupLayout {
         ])
         return scroll
     }
-
     static func hairline() -> NSView {
         let line = Hairline()
         line.wantsLayer = true
@@ -161,18 +64,8 @@ enum SetupLayout {
         line.heightAnchor.constraint(equalToConstant: 1).isActive = true
         return line
     }
-
-    /// One row of a box: something to operate on the left, words in the
-    /// middle, and whatever reports or acts on the right.
-    static func row(
-        leading: NSView? = nil,
-        symbol: String? = nil,
-        title: NSView,
-        detail: NSView? = nil,
-        trailing: [NSView] = []
-    ) -> NSView {
-        var views: [NSView] = []
-        if let leading { views.append(leading) }
+    static func row(leading: NSView? = nil, symbol: String? = nil, title: NSView, detail: NSView? = nil, trailing: [NSView] = []) -> NSView {
+        var views = leading.map { [$0] } ?? []
         if let symbol {
             let icon = NSImageView()
             icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -180,117 +73,83 @@ enum SetupLayout {
             icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
             views.append(icon)
         }
-
-        let words = NSStackView(views: detail.map { [title, $0] } ?? [title])
-        words.orientation = .vertical
-        words.alignment = .leading
-        words.spacing = 2
-        // The words are part of the switch, as the title of a checkbox is
-        // part of the checkbox. Aiming at a 50pt switch is a worse target
-        // than aiming at the sentence that says what it does.
-        let toggle = (leading as? NSSwitch)
-            ?? trailing.compactMap { $0 as? NSSwitch }.first
-        if let toggle {
-            words.addGestureRecognizer(NSClickGestureRecognizer(
-                target: toggle, action: #selector(NSSwitch.toggleFromItsLabel)))
-            // And they are its name. A switch is a bare control to the
-            // accessibility API, so without this VoiceOver said "switch, on"
-            // for every row in the window and nothing about what it was.
-            if let title = title as? NSTextField {
-                toggle.setAccessibilityLabel(title.stringValue)
-            }
-            if let detail = detail as? NSTextField, !detail.stringValue.isEmpty {
-                toggle.setAccessibilityHelp(detail.stringValue)
-            }
+        let words = stack(detail.map { [title, $0] } ?? [title], spacing: 2)
+        if let toggle = (leading as? NSSwitch) ?? trailing.compactMap({ $0 as? NSSwitch }).first {
+            words.addGestureRecognizer(NSClickGestureRecognizer(target: toggle, action: #selector(NSSwitch.toggleFromItsLabel)))
+            if let title = title as? NSTextField { toggle.setAccessibilityLabel(title.stringValue) }
+            if let detail = detail as? NSTextField, !detail.stringValue.isEmpty { toggle.setAccessibilityHelp(detail.stringValue) }
         }
-        views.append(words)
-        views.append(spacer())
-        views.append(contentsOf: trailing)
-
-        let stack = NSStackView(views: views)
-        stack.orientation = .horizontal
-        // Centred when the row is one line, top-aligned when the words wrap:
-        // a switch floating beside the middle of a paragraph reads as loose.
-        stack.alignment = detail == nil ? .centerY : .top
-        stack.spacing = 10
-        stack.edgeInsets = rowInsets
-        fitRowHeight(stack)
-        return stack
+        let s = stack(views + [words, spacer()] + trailing, .horizontal, alignment: detail == nil ? .centerY : .top, spacing: 10)
+        s.edgeInsets = rowInsets
+        fitRowHeight(s)
+        return s
     }
-
-    /// State a row's height against what it holds, rather than leaving it to
-    /// the stack's own fitting size.
-    ///
-    /// AppKit drops the far inset when a stack is aligned to one edge: a row
-    /// aligned to the top comes out `insets.top + content` tall and nothing
-    /// else, so a wrapping label ends flush with the bottom of the row and
-    /// the tails of its p's and q's sit on the hairline below it. Two rows
-    /// looked like that before today and four do now, which is what makes it
-    /// worth stating in one place instead of padding each caller.
     static func fitRowHeight(_ stack: NSStackView) {
         let insets = stack.edgeInsets.top + stack.edgeInsets.bottom
-        for view in stack.arrangedSubviews {
-            stack.heightAnchor.constraint(
-                greaterThanOrEqualTo: view.heightAnchor, constant: insets).isActive = true
-        }
+        stack.arrangedSubviews.forEach { stack.heightAnchor.constraint(greaterThanOrEqualTo: $0.heightAnchor, constant: insets).isActive = true }
         stack.heightAnchor.constraint(greaterThanOrEqualToConstant: rowHeight).isActive = true
     }
-
-    /// A row of mutually exclusive cards, all the same width.
     static func cards(_ views: [NSView]) -> NSView {
-        let stack = NSStackView(views: views)
-        stack.orientation = .horizontal
-        stack.distribution = .fillEqually
-        stack.alignment = .top
-        stack.spacing = cardGap
-        return stack
+        let s = stack(views, .horizontal, alignment: .top, spacing: cardGap)
+        s.distribution = .fillEqually
+        return s
     }
-
     static func actionButton(_ title: String, target: AnyObject, action: Selector) -> NSButton {
         let button = NSButton(title: title, target: target, action: action)
         button.bezelStyle = .rounded
         button.controlSize = .small
         return button
     }
-
-    /// A link is an ordinary button whose identifier carries the destination,
-    /// so one handler opens whichever one was clicked. It is drawn as a link
-    /// rather than as a small grey pill: a pill beside a card's own controls
-    /// reads as another thing to press, and this one only opens a web page.
     static func link(_ title: String, _ url: String, target: AnyObject, action: Selector) -> NSButton {
+        inlineLink(title, display: "\(title) ↗", id: url, target: target, action: action)
+    }
+    static func inlineLink(_ title: String, display: String? = nil, id: String, target: AnyObject, action: Selector) -> NSButton {
         let button = NSButton(title: title, target: target, action: action)
         button.bezelStyle = .inline
         button.isBordered = false
         button.controlSize = .small
-        button.attributedTitle = NSAttributedString(
-            string: "\(title) ↗",
-            attributes: [
-                .font: statusFont,
-                .foregroundColor: NSColor.linkColor,
-            ])
-        button.identifier = NSUserInterfaceItemIdentifier(url)
+        button.attributedTitle = NSAttributedString(string: display ?? title, attributes: [.font: statusFont, .foregroundColor: NSColor.linkColor])
+        button.identifier = NSUserInterfaceItemIdentifier(id)
         return button
+    }
+    static func stack(_ views: [NSView], _ orientation: NSUserInterfaceLayoutOrientation = .vertical, alignment: NSLayoutConstraint.Attribute = .leading, spacing: CGFloat = 0) -> NSStackView {
+        let s = NSStackView(views: views)
+        s.orientation = orientation
+        s.alignment = alignment
+        s.spacing = spacing
+        return s
+    }
+    static func pin(_ child: NSView, to parent: NSView, bottomLessOrEqual: Bool = false) {
+        child.translatesAutoresizingMaskIntoConstraints = false
+        parent.addSubview(child)
+        NSLayoutConstraint.activate([
+            child.topAnchor.constraint(equalTo: parent.topAnchor),
+            bottomLessOrEqual ? child.bottomAnchor.constraint(lessThanOrEqualTo: parent.bottomAnchor) : child.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
+            child.leadingAnchor.constraint(equalTo: parent.leadingAnchor),
+            child.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
+        ])
+    }
+    private static func label(_ text: String, font: NSFont, color: NSColor? = nil, breakMode: NSLineBreakMode? = nil, lines: Int? = nil, width: CGFloat? = nil) -> NSTextField {
+        let field = NSTextField(labelWithString: text)
+        field.font = font
+        if let color { field.textColor = color }
+        if let breakMode { field.lineBreakMode = breakMode }
+        if let lines { field.maximumNumberOfLines = lines }
+        if let width { field.preferredMaxLayoutWidth = width }
+        return field
     }
 }
 
-/// The bordered container of `SetupLayout.box`. It exists as a class only so
-/// that the border can be read again when the Mac changes appearance — see
-/// `LayerTinted`.
-@MainActor
-final class Box: NSStackView, LayerTinted {
+@MainActor final class Box: NSStackView, LayerTinted {
     func tintLayer() { layer?.borderColor = NSColor.separatorColor.cgColor }
-
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         retint()
     }
 }
 
-/// One of the lines between a box's rows, for the same reason.
-@MainActor
-final class Hairline: NSView, LayerTinted {
+@MainActor final class Hairline: NSView, LayerTinted {
     func tintLayer() { layer?.backgroundColor = NSColor.separatorColor.cgColor }
-
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         retint()
@@ -298,9 +157,6 @@ final class Hairline: NSView, LayerTinted {
 }
 
 extension NSSwitch {
-    /// Toggling from something else that was clicked on the switch's behalf.
-    /// The gesture recogniser holds its target weakly, so the switch is its
-    /// own target: it is the one thing here the view hierarchy keeps alive.
     @objc func toggleFromItsLabel() {
         guard isEnabled else { return }
         state = state == .on ? .off : .on
@@ -308,15 +164,4 @@ extension NSSwitch {
     }
 }
 
-/// A vertical stack whose origin is its top-left corner.
-///
-/// AppKit's default is the bottom-left, and a scroll view whose document view
-/// is not flipped opens showing the *bottom* of a form taller than the window.
-/// That is how the settings window came up halfway down its own Access list
-/// while the setup window, the same form in a plainer container, came up at
-/// the top: the position depended on when the clip view got its final height,
-/// which is not a thing a form should depend on.
-@MainActor
-final class FlippedStackView: NSStackView {
-    override var isFlipped: Bool { true }
-}
+@MainActor final class FlippedStackView: NSStackView { override var isFlipped: Bool { true } }
