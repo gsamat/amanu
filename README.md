@@ -10,7 +10,7 @@ on your computer.
 
 [Website](https://amanu.me/) ·
 [Download for macOS](https://github.com/gsamat/amanu/releases/download/v0.6.6/amanu-v0.6.6-macos-universal.dmg) ·
-[Download for Windows](https://github.com/gsamat/amanu/releases/download/windows-v0.6.6/Amanu-0.6.6-Setup.exe) ·
+[Download for Windows](https://github.com/gsamat/amanu/releases/download/windows-v0.6.7/Amanu-0.6.7-Setup.exe) ·
 [MIT license](LICENSE)
 
 | | macOS | Windows |
@@ -25,7 +25,7 @@ on your computer.
 | Calendar context | Optional | No calendar integration |
 
 <!-- public-download-versions:start -->
-The current public downloads are macOS **0.6.6** and Windows **0.6.6**.
+The current public downloads are macOS **0.6.6** and Windows **0.6.7**.
 <!-- public-download-versions:end -->
 
 Release builds read their version from the root `VERSION` file. The platforms
@@ -198,14 +198,14 @@ brew install --cask gsamat/tap/amanu
 ```
 
 Or download the disk image from the
-[macOS release](https://github.com/gsamat/amanu/releases/download/v0.6.4/amanu-v0.6.4-macos-universal.dmg), drag
+[macOS release](https://github.com/gsamat/amanu/releases/download/v0.6.6/amanu-v0.6.6-macos-universal.dmg), drag
 `Amanu.app` to Applications, and open it. The first-run setup requests
 microphone, system-audio, and optional calendar access, then asks how meetings
 should be transcribed and summarized.
 
 ### Windows
 
-Download [Amanu-0.6.6-Setup.exe](https://github.com/gsamat/amanu/releases/download/windows-v0.6.6/Amanu-0.6.6-Setup.exe)
+Download [Amanu-0.6.7-Setup.exe](https://github.com/gsamat/amanu/releases/download/windows-v0.6.7/Amanu-0.6.7-Setup.exe)
 and run it. The installer includes the .NET and native transcription runtimes;
 you do not need a separate .NET SDK or Python installation.
 
@@ -224,7 +224,7 @@ Start at sign-in can be changed in Settings. Installed copies check the stable
 Windows update feed automatically.
 
 For a copy without an installer, download
-[Amanu-stable-Portable.zip](https://github.com/gsamat/amanu/releases/download/windows-v0.6.6/Amanu-stable-Portable.zip),
+[Amanu-stable-Portable.zip](https://github.com/gsamat/amanu/releases/download/windows-v0.6.7/Amanu-stable-Portable.zip),
 extract the entire archive, and open the top-level `Amanu.exe`. Portable copies
 use the same settings and recordings folders and require manual updates.
 
@@ -239,7 +239,7 @@ scoop install .\amanu.json
 ```
 
 The manifest installs the portable release, verifies its SHA-256, and creates
-an Amanu Start menu shortcut. It is pinned to Windows 0.6.6. To upgrade, quit
+an Amanu Start menu shortcut. It is pinned to Windows 0.6.7. To upgrade, quit
 Amanu, run `scoop uninstall amanu`, then install the updated manifest. Recordings
 and settings live outside Scoop's application directory and are retained.
 
@@ -327,9 +327,9 @@ Windows source currently lives on a separate branch. To reproduce the public
 release, check out its tag:
 
 ```powershell
-git clone --branch windows-v0.6.6 https://github.com/gsamat/amanu.git amanu-windows
+git clone --branch windows-v0.6.7 https://github.com/gsamat/amanu.git amanu-windows
 cd amanu-windows\windows
-.\scripts\Build-Release.ps1 -Version 0.6.6
+.\scripts\Build-Release.ps1 -Version 0.6.7
 .\artifacts\publish\Amanu.exe
 ```
 
