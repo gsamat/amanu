@@ -80,14 +80,21 @@ jobs:
           --property:Version=${{ env.AMANU_VERSION }}
           --output ${{ runner.temp }}/amanu-publish
 
-      # glslc from the SDK compiles ggml's Vulkan shaders into ggml-vulkan.dll.
+      # glslc and SPIRV-Headers from the official LunarG SDK compile ggml's Vulkan
+      # shaders into ggml-vulkan.dll (same installer step transcribe.cpp uses).
       # Users need no SDK: the Vulkan loader ships with Windows GPU drivers.
-      # The same step and SDK pin Handy and Meetily use for their Windows Vulkan builds.
       - name: Install Vulkan SDK
-        uses: humbletim/install-vulkan-sdk@v1.2
-        with:
-          version: 1.4.309.0
-          cache: true
+        shell: pwsh
+        run: |
+          $version = "1.4.350.0"
+          $installer = Join-Path $env:RUNNER_TEMP "vulkan_sdk.exe"
+          curl.exe -fsSL -o $installer "https://sdk.lunarg.com/sdk/download/$version/windows/vulkan_sdk.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Could not download Vulkan SDK $version." }
+          & $installer --accept-licenses --default-answer --confirm-command install
+          if ($LASTEXITCODE -ne 0) { throw "Vulkan SDK $version installer failed ($LASTEXITCODE)." }
+          Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "VULKAN_SDK=C:\VulkanSDK\$version"
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value "C:\VulkanSDK\$version\bin"
 
       - name: Build pinned local transcription CLI
         shell: pwsh
