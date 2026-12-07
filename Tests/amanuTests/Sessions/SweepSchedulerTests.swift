@@ -17,7 +17,8 @@ struct SweepSchedulerTests {
         var sweeps = 0
         lazy var scheduler = SweepScheduler(
             waitForQueue: { [drained] in await drained.pass() },
-            sweep: { [unowned self] in
+            sweep: { [weak self] in
+                guard let self else { return }
                 sweeps += 1
                 sweepStarted.open()
                 await releaseSweep.pass()
@@ -46,7 +47,9 @@ struct SweepSchedulerTests {
 
         h.drained.open()
         await h.sweepStarted.pass()
+        await Self.settle(h.scheduler)
         #expect(h.sweeps == 1)
+        #expect(!h.scheduler.isBusy)
     }
 
     /// A fixed config that also names a new folder asked for a sweep twice
