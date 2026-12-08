@@ -770,6 +770,34 @@ struct SetupTests {
         }
     }
 
+    @Test("CLI model fields save independently and can clear a former shared model", .freshHome)
+    @MainActor
+    func cliModelFieldsSaveIndependently() throws {
+        try Home.current.writeConfig(["summary": ["model": "claude-sonnet-5"]])
+        let form = SetupForm()
+        defer { form.stop() }
+        form.refresh()
+        let claude = try Self.control(NSTextField.self, "summary.claude_cli_model", in: form.view)
+        let codex = try Self.control(NSTextField.self, "summary.codex_cli_model", in: form.view)
+        let endEditing = NSControl.textDidEndEditingNotification
+
+        #expect(claude.stringValue == "claude-sonnet-5")
+        #expect(codex.stringValue.isEmpty)
+        form.controlTextDidEndEditing(Notification(name: endEditing, object: claude))
+        #expect(Config.value(.legacySummaryModel, in: Config.raw()) as? String == "claude-sonnet-5")
+
+        codex.stringValue = " codex-model "
+        form.controlTextDidEndEditing(Notification(name: endEditing, object: codex))
+        #expect(Config.summary().codexCLIModel == "codex-model")
+        #expect(Config.summary().openAIModel == "gpt-5")
+
+        claude.stringValue = ""
+        form.controlTextDidEndEditing(Notification(name: endEditing, object: claude))
+        #expect(Config.summary().claudeCLIModel == nil)
+        #expect(Config.summary().model == "claude-sonnet-5")
+        #expect(Config.value(.legacySummaryModel, in: Config.raw()) == nil)
+    }
+
     @Test("Local engines are separate cards with their download sizes")
     @MainActor
     func localEngineCards() throws {

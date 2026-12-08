@@ -238,6 +238,9 @@ struct SettingsSchemaTests {
             "recordings_dir",
             // The switch beside the Summaries heading.
             "summary.enabled",
+            // Model fields on the Claude Code and Codex cards.
+            "summary.claude_cli_model",
+            "summary.codex_cli_model",
             // The separate OpenAI / OpenAI-compatible choice in the own-key card.
             "summary.openai_compatible",
             // The two switches under "Where amanu shows up".
@@ -321,7 +324,7 @@ struct SettingsSchemaTests {
             SettingsSchema.valueDefault(for: key)
         }
         let summary = Config.summary()
-        #expect(schema(.summaryModel) == .string(summary.model))
+        #expect(schema(.summaryAnthropicModel) == .string(summary.model))
         #expect(schema(.summaryOpenAIModel) == .string(summary.openAIModel))
         #expect(schema(.summaryOllamaBaseURL) == .string(summary.ollamaBaseURL))
         #expect(schema(.summaryTemplate) == .string(summary.template))

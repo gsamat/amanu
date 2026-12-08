@@ -50,15 +50,15 @@ struct LLMBackend: Sendable {
     ///   - preference: `auto` or an explicit backend name; an explicit name
     ///     returns just that one, so a deliberate choice is never silently
     ///     second-guessed.
-    ///   - anthropicModel: an Anthropic model somebody chose, for the API and
-    ///     the `claude` CLI both. nil — the default — leaves the API on the
-    ///     summary's default model and the CLI on Claude Code's own.
+    ///   - anthropicModel: an override for the Anthropic API path.
+    ///   - claudeCLIModel: an override for the model configured for Claude Code.
     ///   - openAIModel: the model for the OpenAI API only. Codex keeps its
     ///     own configured model: API model ids (including our default
     ///     `gpt-5`) may not be supported by a ChatGPT subscription.
     static func available(
         preference: String = "auto",
         anthropicModel: String? = nil,
+        claudeCLIModel: String? = nil,
         openAIModel overriddenOpenAIModel: String? = nil
     ) -> [LLMBackend] {
         // Whatever the home says instead — nothing at all, in a test that has
@@ -69,13 +69,13 @@ struct LLMBackend: Sendable {
 
         var candidates: [LLMBackend] = []
         if let claude = cliPath("claude") {
-            candidates.append(claudeCLI(path: claude, model: anthropicModel))
+            candidates.append(claudeCLI(path: claude, model: claudeCLIModel ?? settings.claudeCLIModel))
         }
         if let key = Config.anthropicKey() {
             candidates.append(anthropic(key: key, model: anthropicModel ?? settings.model))
         }
         if let codex = cliPath("codex") {
-            candidates.append(codexCLI(path: codex))
+            candidates.append(codexCLI(path: codex, model: settings.codexCLIModel))
         }
         // Not simply the OpenAI key: an OpenAI-compatible endpoint has a key
         // of its own — see `Credentials.summaryOpenAIKey`.
@@ -197,17 +197,15 @@ struct LLMBackend: Sendable {
     /// `codex exec` prints a running trace to stdout, so the answer is read
     /// from the file it writes with `--output-last-message` rather than
     /// scraped out of the log.
-    private static func codexCLI(path: String) -> LLMBackend {
-        // The CLI resolves its model from its own config or default. We do
-        // not know that model here and must not report the API's model as it.
-        LLMBackend(name: "codex-cli", model: nil) { system, prompt in
+    private static func codexCLI(path: String, model: String?) -> LLMBackend {
+        LLMBackend(name: "codex-cli", model: model) { system, prompt in
             let output = FileManager.default.temporaryDirectory
                 .appendingPathComponent("amanu-codex-\(UUID().uuidString).txt")
             defer { try? FileManager.default.removeItem(at: output) }
 
             _ = try await run(
                 executable: path,
-                arguments: codexArguments(output: output),
+                arguments: codexArguments(output: output, model: model),
                 input: "\(system)\n\n\(prompt)",
                 timeout: 1800
             )
@@ -241,7 +239,7 @@ struct LLMBackend: Sendable {
     /// `mcpServers` is nil when the file defines servers that could not be
     /// told apart, which is answered the same way.
     static func codexArguments(
-        output: URL, mcpServers: [String]? = codexMCPServers()
+        output: URL, model: String? = nil, mcpServers: [String]? = codexMCPServers()
     ) -> [String] {
         var arguments = [
             "exec",
@@ -249,6 +247,7 @@ struct LLMBackend: Sendable {
             "--sandbox", "read-only",
             "--ephemeral",
         ]
+        if let model { arguments += ["--model", model] }
         if let mcpServers, mcpServers.allSatisfy(isBareTOMLKey) {
             for server in mcpServers {
                 arguments += ["-c", "mcp_servers.\(server).enabled=false"]

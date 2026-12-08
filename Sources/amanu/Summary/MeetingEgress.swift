@@ -29,13 +29,12 @@ enum MeetingEgress {
         case speakerNames = "speaker_names"
     }
 
-    /// Where one pass may go: a preference in `LLMBackend`'s vocabulary, and
-    /// the Anthropic model to ask when one has been chosen by hand.
+    /// Where one pass may go, and the Anthropic API and Claude Code models
+    /// to ask when either has been chosen by hand.
     struct Route: Equatable, Sendable {
         let preference: String
-        /// nil when nobody chose one: the API then uses the summary's default
-        /// and the `claude` CLI whatever Claude Code is set to.
         let anthropicModel: String?
+        let claudeCLIModel: String?
     }
 
     /// The route for one pass under the current config, or nil when the
@@ -50,7 +49,8 @@ enum MeetingEgress {
         names: Config.SpeakerNamesSettings
     ) -> Route? {
         let summaryRoute = summary.enabled && summary.backend != "none"
-            ? Route(preference: summary.backend, anthropicModel: summary.configuredModel)
+            ? Route(preference: summary.backend, anthropicModel: summary.configuredModel,
+                    claudeCLIModel: summary.claudeCLIModel)
             : nil
         switch purpose {
         case .summary:
@@ -61,20 +61,27 @@ enum MeetingEgress {
                 guard own != "none" else { return nil }
                 return Route(
                     preference: own,
-                    anthropicModel: names.model ?? summary.configuredModel)
+                    anthropicModel: names.model ?? summary.configuredModel,
+                    claudeCLIModel: names.model ?? summary.claudeCLIModel)
             }
             guard let summaryRoute else { return nil }
             return Route(
                 preference: summaryRoute.preference,
-                anthropicModel: names.model ?? summaryRoute.anthropicModel)
+                anthropicModel: names.model ?? summaryRoute.anthropicModel,
+                claudeCLIModel: names.model ?? summaryRoute.claudeCLIModel)
         }
     }
 
     /// The backends one pass may try, in order; empty when it may try none.
     static func backends(for purpose: Purpose) -> [LLMBackend] {
         guard let route = route(for: purpose) else { return [] }
-        return LLMBackend.available(
-            preference: route.preference, anthropicModel: route.anthropicModel)
+        return backends(for: route)
+    }
+
+    static func backends(for route: Route) -> [LLMBackend] {
+        LLMBackend.available(
+            preference: route.preference, anthropicModel: route.anthropicModel,
+            claudeCLIModel: route.claudeCLIModel)
     }
 
     /// A short digest of everything that decides how one pass would go if it
@@ -93,9 +100,7 @@ enum MeetingEgress {
         guard let route = route(for: purpose) else { return nil }
         let summary = Config.summary()
         var parts = [purpose.rawValue, route.preference, route.anthropicModel ?? "-"]
-        parts += LLMBackend.available(
-            preference: route.preference, anthropicModel: route.anthropicModel
-        ).map { "\($0.name)=\($0.model ?? "-")" }
+        parts += backends(for: route).map { "\($0.name)=\($0.model ?? "-")" }
         parts += [summary.openAIBaseURL, summary.ollamaBaseURL]
         parts += [Config.anthropicKey(), Credentials.summaryOpenAIKey()].map { key in
             key.map { digest($0) } ?? "-"

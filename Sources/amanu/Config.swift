@@ -525,12 +525,11 @@ enum Config {
         /// Language for the summary itself; the transcript's own language is
         /// whatever was spoken. nil means "same language as the meeting".
         var language: String?
-        var model = Config.defaultString(.summaryModel)
-        /// `model` when the config file names one, nil when it is the
-        /// default. The API always needs a model; the `claude` CLI is only
-        /// told one when somebody chose it, and otherwise keeps whatever
-        /// Claude Code is set to — which a subscription may be limited to.
+        var model = Config.defaultString(.summaryAnthropicModel)
+        /// `model` when the config names an Anthropic API model.
         var configuredModel: String?
+        var claudeCLIModel: String?
+        var codexCLIModel: String?
         var ollamaModel = Config.defaultString(.summaryOllamaModel)
         var ollamaBaseURL = Config.defaultString(.summaryOllamaBaseURL)
         var template = Config.defaultString(.summaryTemplate)
@@ -548,18 +547,21 @@ enum Config {
     /// The summary settings against supplied JSON, so defaults and custom
     /// templates are testable without reading or rewriting the person's real
     /// config file.
-    static func summary(in root: [String: Any]?) -> SummarySettings {
+    static func summary(in raw: [String: Any]?) -> SummarySettings {
+        let root = separateSummaryModels(in: raw ?? [:])
         var settings = SummarySettings()
         settings.enabled = flag(.summaryEnabled, in: root)
         settings.backend = string(.summaryBackend, in: root)
         settings.language = text(.summaryLanguage, in: root)
-        settings.model = string(.summaryModel, in: root)
-        settings.configuredModel = text(.summaryModel, in: root)
+        settings.model = string(.summaryAnthropicModel, in: root)
+        settings.configuredModel = text(.summaryAnthropicModel, in: root)
+        settings.claudeCLIModel = text(.summaryClaudeCLIModel, in: root)?.trimmed
+        settings.codexCLIModel = text(.summaryCodexCLIModel, in: root)?.trimmed
         settings.ollamaModel = string(.summaryOllamaModel, in: root)
         settings.openAIModel = string(.summaryOpenAIModel, in: root)
         settings.openAIBaseURL = string(.summaryOpenAIBaseURL, in: root).trimmed
         // Older configs chose compatible services through the URL alone.
-        let compatible = (root?["summary"] as? [String: Any])?["openai_compatible"] as? Bool
+        let compatible = (root["summary"] as? [String: Any])?["openai_compatible"] as? Bool
         settings.openAICompatible = compatible ?? !Credentials.isOpenAIItself(settings.openAIBaseURL)
         if let compatible {
             settings.openAIBaseURL = compatible
@@ -572,6 +574,17 @@ enum Config {
         settings.ollamaConfigured = text(.summaryOllamaModel, in: root) != nil
             || text(.summaryOllamaBaseURL, in: root) != nil
         return settings
+    }
+
+    /// Old configs used one model for both Anthropic paths. Read it as two
+    /// choices so either can change without changing the other.
+    static func separateSummaryModels(in json: [String: Any]) -> [String: Any] {
+        guard let legacy = text(.legacySummaryModel, in: json) else { return json }
+        var split = json
+        for key in [Key.summaryAnthropicModel, .summaryClaudeCLIModel] where value(key, in: json) == nil {
+            split = updated(split, path: key.path, value: legacy)
+        }
+        return updated(split, path: Key.legacySummaryModel.path, value: nil)
     }
 
     /// The OpenAI key — for OpenAI's own API, which is where the
@@ -836,6 +849,9 @@ enum Config {
                 return .failed
             }
 
+            if changes.contains(where: { $0.0 == .summaryAnthropicModel || $0.0 == .summaryClaudeCLIModel }) {
+                json = separateSummaryModels(in: json)
+            }
             for (key, value) in changes {
                 json = updated(json, path: key.path, value: value)
             }

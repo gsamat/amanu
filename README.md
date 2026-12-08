@@ -86,9 +86,10 @@ Settings can detect their standalone tools and supported desktop-bundled
 CLIs, including Claude Desktop from the Microsoft Store. A desktop app being
 signed in does not always sign its CLI in; use the Sign in control in Settings.
 
-On macOS 0.6.1, Codex uses its own configured model; `summary.openai_model`
-applies only to the OpenAI API. The Windows model-setting behavior is
-described below.
+On macOS, the Claude Code and Codex cards in Settings each have a **CLI model**
+field. Enter a model accepted by that CLI, or leave the field blank to let the
+CLI choose. The API model settings apply to API requests. The Windows
+model-setting behavior is described below.
 
 There is no Amanu account and no hosted meeting library. No meeting content
 leaves your computer when all transcription, summary, and speaker-naming
@@ -506,11 +507,13 @@ only explicit decisions (including a chosen language mode). A compact example:
 - `speaker_names.*` covers `enabled`, `backend`, and `model`. Naming sends
   the transcript wherever `summary.backend` does, and to no model when
   summaries are off, unless `speaker_names.backend` names a backend of its own.
-- `summary.*` covers `enabled`, `backend`, `language`, `model`,
-  `openai_model`, `openai_base_url`, `ollama_model`, `ollama_base_url`,
+- `summary.*` covers `enabled`, `backend`, `language`, `anthropic_model`,
+  `claude_cli_model`, `codex_cli_model`, `openai_model`, `openai_base_url`,
+  `ollama_model`, `ollama_base_url`,
   `template`, `api_key_path`, `openai_api_key_path`, and
-  `openai_compatible_api_key_path`. The two Base URLs
-  allow OpenAI-compatible servers and a non-default Ollama host; only a
+  `openai_compatible_api_key_path`. On macOS, a legacy `summary.model` is used
+  for both Anthropic API and Claude Code until either model is edited. The two
+  Base URLs allow OpenAI-compatible servers and a non-default Ollama host; only a
   loopback Ollama URL keeps the transcript on your computer, and any other host
   must be reached over https — plain http is refused for remote servers. The OpenAI
   key is only ever sent to OpenAI: `summary.openai_api_key_path` names it for
@@ -590,7 +593,7 @@ before using this example offline.
   `codex-cli`, `openai-api`, `ollama`, and `none`. `auto` tries them in that
   order, ending with Ollama. With the default `openai_model`, Codex uses its
   own configured model; a different Windows `summary.openai_model` also
-  overrides the Codex CLI model. On macOS 0.6.1, this setting applies only
+  overrides the Codex CLI model. On macOS, this setting applies only
   to the OpenAI API.
 - `speaker_names.*` supports `enabled`, `backend`, and `model`. The default
   backend `summary` follows the summary route and asks no model when summaries
