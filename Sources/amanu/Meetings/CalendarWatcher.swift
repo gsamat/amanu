@@ -23,6 +23,8 @@ final class CalendarWatcher {
         /// True when the event has other people or a conference link — the
         /// difference between a meeting and "dentist, 15:00".
         let looksLikeCall: Bool
+        var acceptedByCurrentUser = false
+        var isConfirmed = false
     }
 
     private let store: EKEventStore
@@ -76,7 +78,26 @@ final class CalendarWatcher {
     /// Prefers something with other people in it over a solo block.
     func bestMatch(for date: Date) -> Meeting? {
         let candidates = meetings(around: date, slack: 8 * 60)
-        return candidates.first { $0.looksLikeCall } ?? candidates.first
+        return Self.bestMatch(in: candidates, for: date)
+    }
+
+    static func bestMatch(in candidates: [Meeting], for date: Date) -> Meeting? {
+        // The query includes recently ended events, which must not name a new recording.
+        candidates.filter { $0.end > date }.min { lhs, rhs in
+            if lhs.looksLikeCall != rhs.looksLikeCall { return lhs.looksLikeCall }
+
+            let lhsActive = lhs.start <= date
+            let rhsActive = rhs.start <= date
+            if lhsActive != rhsActive { return lhsActive }
+            if lhs.start != rhs.start {
+                return lhsActive ? lhs.start > rhs.start : lhs.start < rhs.start
+            }
+
+            if lhs.acceptedByCurrentUser != rhs.acceptedByCurrentUser {
+                return lhs.acceptedByCurrentUser
+            }
+            return lhs.isConfirmed && !rhs.isConfirmed
+        }
     }
 
     // MARK: -
@@ -104,7 +125,8 @@ final class CalendarWatcher {
     }
 
     private static func convert(_ event: EKEvent) -> Meeting {
-        let attendees = (event.attendees ?? []).compactMap { participant -> String? in
+        let participants = event.attendees ?? []
+        let attendees = participants.compactMap { participant -> String? in
             participant.name
                 ?? participant.url.absoluteString.replacingOccurrences(of: "mailto:", with: "")
         }
@@ -129,7 +151,11 @@ final class CalendarWatcher {
             link: link,
             // Self counts as an attendee, so "other people" means more than one.
             looksLikeCall: attendees.count > 1
-                || Self.conferenceMarkers.contains { haystack.contains($0) }
+                || Self.conferenceMarkers.contains { haystack.contains($0) },
+            acceptedByCurrentUser: participants.contains {
+                $0.isCurrentUser && $0.participantStatus == .accepted
+            },
+            isConfirmed: event.status == .confirmed
         )
     }
 
