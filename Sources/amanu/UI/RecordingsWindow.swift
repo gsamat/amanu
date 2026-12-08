@@ -35,7 +35,7 @@ final class RecordingsWindow: NSObject {
     var onChooseImport: (() -> Void)?
     private var root: URL
     private let panel: NSWindow
-    private let table = NSTableView()
+    private let table = RecordingsTable()
     private let scroll = NSScrollView()
 
     private let detailTitle = NSTextField(labelWithString: "")
@@ -80,6 +80,7 @@ final class RecordingsWindow: NSObject {
     /// buttons stay disabled meanwhile so a second click can't start the same
     /// work twice.
     private var working = false
+    private var deleting = false
 
     init(root: URL) {
         self.root = root
@@ -98,6 +99,7 @@ final class RecordingsWindow: NSObject {
 
         buildTable()
         panel.contentView = buildLayout()
+        panel.initialFirstResponder = table
         if panel.frame.origin == .zero { panel.center() }
         // The first list is read here, on the spot: the window is built once,
         // the first time somebody asks for it, and a window that opened empty
@@ -155,6 +157,7 @@ final class RecordingsWindow: NSObject {
         table.delegate = self
         table.target = self
         table.doubleAction = #selector(openFolderClicked)
+        table.onDelete = { [weak self] in self?.deleteButton.performClick(nil) }
         retranscriptionMenu.delegate = self
         for engine in Self.retranscriptionEngines {
             let item = NSMenuItem(
@@ -219,6 +222,7 @@ final class RecordingsWindow: NSObject {
         openTranscriptButton.identifier = NSUserInterfaceItemIdentifier("open-transcript")
         copySummaryButton.identifier = NSUserInterfaceItemIdentifier("copy-summary")
         openRootButton.identifier = NSUserInterfaceItemIdentifier("open-recordings-folder")
+        deleteButton.toolTip = "⌘⌫"
         rootPath.stringValue = root.path
         rootPath.font = .systemFont(ofSize: 11)
         rootPath.textColor = .secondaryLabelColor
@@ -425,13 +429,18 @@ final class RecordingsWindow: NSObject {
     }
 
     private func show(_ found: [SessionInventory.Item]) {
+        let previousRow = table.selectedRow
         let previous = selected?.dir
         items = found
         table.reloadData()
-        if let previous, let row = items.firstIndex(where: { $0.dir == previous }) {
+        if !items.isEmpty {
+            let retained = previous.flatMap { dir in items.firstIndex { $0.dir == dir } }
+            // If the selection disappeared, stay at its position or move up from the last row.
+            let row = retained ?? min(max(previousRow, 0), items.count - 1)
             table.selectRowIndexes([row], byExtendingSelection: false)
-        } else if !items.isEmpty {
-            table.selectRowIndexes([0], byExtendingSelection: false)
+            if retained == nil { table.scrollRowToVisible(row) }
+        } else {
+            table.deselectAll(nil)
         }
         showDetail()
     }
@@ -589,7 +598,7 @@ final class RecordingsWindow: NSObject {
         copySummaryButton.isEnabled = selectedVersion?.isRequest != true
             && artifactDirectory.flatMap(Self.summary(in:)) != nil
         openFolderButton.isEnabled = item != nil
-        deleteButton.isEnabled = !working && item != nil
+        deleteButton.isEnabled = !working && !deleting && item != nil
         busyLabel.isHidden = !working
         busyLabel.stringValue = working ? localised("working…", "работаю…") : ""
     }
@@ -949,7 +958,7 @@ final class RecordingsWindow: NSObject {
     /// delete is somebody's only record of a conversation, and the Trash is
     /// what makes that recoverable.
     @objc private func deleteClicked() {
-        guard let item = selected else { return }
+        guard deleteButton.isEnabled, let item = selected else { return }
         if let why = Self.deleteRefusal(for: item.dir) {
             say(why, about: item)
             return
@@ -971,13 +980,25 @@ final class RecordingsWindow: NSObject {
             return
         }
 
-        NSWorkspace.shared.recycle([item.dir]) { [weak self] _, error in
+        deleting = true
+        updateButtons()
+        let responder = panel.firstResponder
+        NSWorkspace.shared.recycle([item.dir]) { [weak self, weak responder] _, error in
             Task { @MainActor [weak self] in
+                guard let self else { return }
                 if let error {
                     let failure = NSAlert(error: error)
                     failure.runModal()
+                } else {
+                    // The disk scan can take a while. Remove the row now so the next shortcut
+                    // acts on the selection people can already see.
+                    let restoreFocus = panel.isKeyWindow && panel.firstResponder === responder
+                    show(items.filter { $0.dir != item.dir })
+                    if restoreFocus { panel.makeFirstResponder(table) }
                 }
-                self?.reload()
+                reload()
+                deleting = false
+                updateButtons()
             }
         }
     }
@@ -1002,6 +1023,19 @@ final class RecordingsWindow: NSObject {
     /// Called when a session is queued for transcription again, so the daemon
     /// can pick it up without waiting for the next launch.
     var onRetranscribe: ((URL) -> Void)?
+}
+
+private final class RecordingsTable: NSTableView {
+    var onDelete: (() -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
+        guard window?.firstResponder === self, modifiers == .command, event.specialKey == .delete else {
+            return super.performKeyEquivalent(with: event)
+        }
+        if !event.isARepeat { onDelete?() }
+        return true
+    }
 }
 
 extension RecordingsWindow: NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate,
