@@ -41,7 +41,15 @@ extension RecordingSession: AutoRecordedSession {}
 @MainActor
 protocol MeetingCalendar: AnyObject {
     func justStarted(now: Date, window: TimeInterval) -> [CalendarWatcher.Meeting]
-    func bestMatch(for date: Date) -> CalendarWatcher.Meeting?
+    func bestMatch(
+        for date: Date, isHandled: (CalendarWatcher.Meeting) -> Bool
+    ) -> CalendarWatcher.Meeting?
+}
+
+extension MeetingCalendar {
+    func bestMatch(for date: Date) -> CalendarWatcher.Meeting? {
+        bestMatch(for: date, isHandled: { _ in false })
+    }
 }
 
 extension CalendarWatcher: MeetingCalendar {}
@@ -402,7 +410,7 @@ final class AutoRecordController {
                 "\(mic.names.joined(separator: ", ")) держит микрофон \(Int(held)) с")
             return
         }
-        let event = calendar?.bestMatch(for: now)
+        let event = calendar?.bestMatch(for: now, isHandled: isHandled)
         let context = MeetingContext(meeting: event, app: mic.names.first, appFamilies: mic.families)
         if attemptStart(.micActivity, context, now: now) {
             if let event { markHandled(event) }

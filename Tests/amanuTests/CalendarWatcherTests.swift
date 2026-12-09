@@ -69,6 +69,19 @@ struct CalendarWatcherTests {
         #expect(watcher.bestMatch(for: now)?.title == "Upcoming call")
     }
 
+    @Test("An early handoff requires a handled active call and an unhandled next call")
+    func earlyHandoffRespectsHandledOccurrences() {
+        let nextStart = Date(timeIntervalSinceReferenceDate: 0)
+        let first = FakeCalendar.meeting(id: "first", start: nextStart.addingTimeInterval(-30 * 60))
+        let next = FakeCalendar.meeting(id: "next", start: nextStart)
+        let now = nextStart.addingTimeInterval(-60)
+        let candidates = [first, next]
+
+        #expect(CalendarWatcher.bestMatch(in: candidates, for: now)?.id == first.id)
+        #expect(CalendarWatcher.bestMatch(in: candidates, for: now, isHandled: { $0.id == first.id })?.id == next.id)
+        #expect(CalendarWatcher.bestMatch(in: candidates, for: now, isHandled: { _ in true })?.id == first.id)
+    }
+
     @Test("A recording with only an ended call nearby has no calendar match", .freshHome)
     func endedCallsLeaveTheCalendarMatchUnset() {
         let store = FixtureEventStore()

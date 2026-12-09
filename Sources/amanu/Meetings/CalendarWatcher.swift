@@ -29,6 +29,7 @@ final class CalendarWatcher {
 
     private let store: EKEventStore
     private(set) var authorized: Bool
+    private static let earlyHandoffWindow: TimeInterval = 3 * 60
 
     init(store: EKEventStore = EKEventStore(), authorized: Bool = false) {
         self.store = store
@@ -76,14 +77,15 @@ final class CalendarWatcher {
     /// The event that best describes a recording started at `date` — used to
     /// name the session folder even when the recording began some other way.
     /// Prefers something with other people in it over a solo block.
-    func bestMatch(for date: Date) -> Meeting? {
+    func bestMatch(for date: Date, isHandled: (Meeting) -> Bool) -> Meeting? {
         let candidates = meetings(around: date, slack: 8 * 60)
-        return Self.bestMatch(in: candidates, for: date)
+        return Self.bestMatch(in: candidates, for: date, isHandled: isHandled)
     }
 
-    static func bestMatch(in candidates: [Meeting], for date: Date) -> Meeting? {
-        // The query includes recently ended events, which must not name a new recording.
-        candidates.filter { $0.end > date }.min { lhs, rhs in
+    static func bestMatch(
+        in candidates: [Meeting], for date: Date, isHandled: (Meeting) -> Bool = { _ in false }
+    ) -> Meeting? {
+        func ranksBefore(_ lhs: Meeting, _ rhs: Meeting) -> Bool {
             if lhs.looksLikeCall != rhs.looksLikeCall { return lhs.looksLikeCall }
 
             let lhsActive = lhs.start <= date
@@ -98,6 +100,18 @@ final class CalendarWatcher {
             }
             return lhs.isConfirmed && !rhs.isConfirmed
         }
+
+        // The query includes recently ended events, which must not name a new recording.
+        let eligible = candidates.filter { $0.end > date }
+        let match = eligible.min(by: ranksBefore)
+        guard let match, match.looksLikeCall, match.start <= date, isHandled(match) else { return match }
+
+        // A fresh mic start near the boundary can be the next meeting joining early.
+        // Keep the active match as a fallback for reconnects.
+        let handoffDeadline = date.addingTimeInterval(earlyHandoffWindow)
+        return eligible.filter {
+            $0.looksLikeCall && $0.start >= match.end && $0.start <= handoffDeadline && !isHandled($0)
+        }.min(by: ranksBefore) ?? match
     }
 
     // MARK: -
