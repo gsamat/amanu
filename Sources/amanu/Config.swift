@@ -530,6 +530,8 @@ enum Config {
         var configuredModel: String?
         var claudeCLIModel: String?
         var codexCLIModel: String?
+        var claudeCLIEffort: String?
+        var codexCLIEffort: String?
         var ollamaModel = Config.defaultString(.summaryOllamaModel)
         var ollamaBaseURL = Config.defaultString(.summaryOllamaBaseURL)
         var template = Config.defaultString(.summaryTemplate)
@@ -557,6 +559,10 @@ enum Config {
         settings.configuredModel = text(.summaryAnthropicModel, in: root)
         settings.claudeCLIModel = text(.summaryClaudeCLIModel, in: root)?.trimmed
         settings.codexCLIModel = text(.summaryCodexCLIModel, in: root)?.trimmed
+        let claudeEffort = text(.summaryClaudeCLIEffort, in: root)?.trimmed
+        let codexEffort = text(.summaryCodexCLIEffort, in: root)?.trimmed
+        settings.claudeCLIEffort = SettingsSchema.claudeCLIEfforts.first { $0 == claudeEffort }
+        settings.codexCLIEffort = SettingsSchema.codexCLIEfforts.first { $0 == codexEffort }
         settings.ollamaModel = string(.summaryOllamaModel, in: root)
         settings.openAIModel = string(.summaryOpenAIModel, in: root)
         settings.openAIBaseURL = string(.summaryOpenAIBaseURL, in: root).trimmed

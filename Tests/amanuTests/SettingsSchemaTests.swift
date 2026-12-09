@@ -238,9 +238,11 @@ struct SettingsSchemaTests {
             "recordings_dir",
             // The switch beside the Summaries heading.
             "summary.enabled",
-            // Model fields on the Claude Code and Codex cards.
+            // Model and effort controls on the Claude Code and Codex cards.
             "summary.claude_cli_model",
             "summary.codex_cli_model",
+            "summary.claude_cli_effort",
+            "summary.codex_cli_effort",
             // The separate OpenAI / OpenAI-compatible choice in the own-key card.
             "summary.openai_compatible",
             // The two switches under "Where amanu shows up".

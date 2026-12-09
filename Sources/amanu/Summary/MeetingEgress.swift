@@ -85,7 +85,7 @@ enum MeetingEgress {
     }
 
     /// A short digest of everything that decides how one pass would go if it
-    /// ran now: the route, the backends present and their models, the servers
+    /// ran now: the route, the backends present and their model options, the servers
     /// they point at, which keys there are, and for the summary its template
     /// and language. nil when the pass may not run at all.
     ///
@@ -100,7 +100,11 @@ enum MeetingEgress {
         guard let route = route(for: purpose) else { return nil }
         let summary = Config.summary()
         var parts = [purpose.rawValue, route.preference, route.anthropicModel ?? "-"]
-        parts += backends(for: route).map { "\($0.name)=\($0.model ?? "-")" }
+        let backends = backends(for: route)
+        parts += backends.map { "\($0.name)=\($0.model ?? "-")" }
+        parts += backends.compactMap { backend in
+            backend.reasoningEffort.map { "\(backend.name).effort=\($0)" }
+        }
         parts += [summary.openAIBaseURL, summary.ollamaBaseURL]
         parts += [Config.anthropicKey(), Credentials.summaryOpenAIKey()].map { key in
             key.map { digest($0) } ?? "-"

@@ -107,7 +107,10 @@ enum SettingsSchema {
         let entries: [Entry]
     }
 
-    static var cliModelDefault: String { localised("CLI default", "По умолчанию в CLI") }
+    static var cliDefault: String { localised("CLI default", "По умолчанию в CLI") }
+    private static let cliEffortDefault = "default"
+    static let claudeCLIEfforts = ["low", "medium", "high", "xhigh", "max"]
+    static let codexCLIEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
 
     /// The shared language decision is independent of local-model support.
     private static var languageEntries: [Entry] {
@@ -405,12 +408,22 @@ enum SettingsSchema {
                   localised("Claude Code CLI model", "Модель CLI Claude Code"),
                   localised("A model ID or alias accepted by Claude Code. Leave empty for the CLI default.",
                             "Имя или псевдоним модели Claude Code. Пусто — по умолчанию в CLI."),
-                  .text, describedAs: cliModelDefault, askedInSetup: true),
+                  .text, describedAs: cliDefault, askedInSetup: true),
+            Entry(["summary", "claude_cli_effort"],
+                  localised("Claude Code reasoning effort", "Глубина рассуждений Claude Code"),
+                  localised("Reasoning effort for Claude Code. Available levels depend on the model and CLI version.",
+                            "Глубина рассуждений Claude Code. Доступные уровни зависят от модели и версии CLI."),
+                  .choice([cliEffortDefault] + claudeCLIEfforts), default: cliEffortDefault, askedInSetup: true),
             Entry(["summary", "codex_cli_model"],
                   localised("Codex CLI model", "Модель CLI Codex"),
                   localised("A model ID accepted by Codex. Leave empty for the CLI default.",
                             "Имя модели Codex. Пусто — по умолчанию в CLI."),
-                  .text, describedAs: cliModelDefault, askedInSetup: true),
+                  .text, describedAs: cliDefault, askedInSetup: true),
+            Entry(["summary", "codex_cli_effort"],
+                  localised("Codex reasoning effort", "Глубина рассуждений Codex"),
+                  localised("Reasoning effort for Codex. Available levels depend on the model and CLI version.",
+                            "Глубина рассуждений Codex. Доступные уровни зависят от модели и версии CLI."),
+                  .choice([cliEffortDefault] + codexCLIEfforts), default: cliEffortDefault, askedInSetup: true),
             Entry(["summary", "openai_model"],
                   localised("OpenAI API model", "Модель OpenAI API"),
                   localised(

@@ -86,10 +86,11 @@ Settings can detect their standalone tools and supported desktop-bundled
 CLIs, including Claude Desktop from the Microsoft Store. A desktop app being
 signed in does not always sign its CLI in; use the Sign in control in Settings.
 
-On macOS, the Claude Code and Codex cards in Settings each have a **CLI model**
-field. Enter a model accepted by that CLI, or leave the field blank to let the
-CLI choose. The API model settings apply to API requests. The Windows
-model-setting behavior is described below.
+On macOS, the Claude Code and Codex cards in **Settings → Setup → Summaries**
+each have a **CLI model** field and a **Reasoning effort** picker. Leave the
+model blank or choose **CLI default** for effort to let the CLI decide.
+Available effort levels depend on the model and CLI version. The API model
+settings apply to API requests. Windows model settings are described below.
 
 There is no Amanu account and no hosted meeting library. No meeting content
 leaves your computer when all transcription, summary, and speaker-naming
@@ -508,7 +509,8 @@ only explicit decisions (including a chosen language mode). A compact example:
   the transcript wherever `summary.backend` does, and to no model when
   summaries are off, unless `speaker_names.backend` names a backend of its own.
 - `summary.*` covers `enabled`, `backend`, `language`, `anthropic_model`,
-  `claude_cli_model`, `codex_cli_model`, `openai_model`, `openai_base_url`,
+  `claude_cli_model`, `claude_cli_effort`, `codex_cli_model`, `codex_cli_effort`,
+  `openai_model`, `openai_base_url`,
   `ollama_model`, `ollama_base_url`,
   `template`, `api_key_path`, `openai_api_key_path`, and
   `openai_compatible_api_key_path`. On macOS, a legacy `summary.model` is used

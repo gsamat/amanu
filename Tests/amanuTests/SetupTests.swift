@@ -770,7 +770,7 @@ struct SetupTests {
         }
     }
 
-    @Test("CLI model fields save independently and can clear a former shared model", .freshHome)
+    @Test("CLI model and effort controls save independently and can restore the defaults", .freshHome)
     @MainActor
     func cliModelFieldsSaveIndependently() throws {
         try Home.current.writeConfig(["summary": ["model": "claude-sonnet-5"]])
@@ -796,6 +796,23 @@ struct SetupTests {
         #expect(Config.summary().claudeCLIModel == nil)
         #expect(Config.summary().model == "claude-sonnet-5")
         #expect(Config.value(.legacySummaryModel, in: Config.raw()) == nil)
+
+        let claudeEffort = try Self.control(NSPopUpButton.self, "summary.claude_cli_effort", in: form.view)
+        let codexEffort = try Self.control(NSPopUpButton.self, "summary.codex_cli_effort", in: form.view)
+        #expect(claudeEffort.indexOfSelectedItem == 0)
+        #expect(codexEffort.indexOfSelectedItem == 0)
+        claudeEffort.selectItem(withTitle: "max")
+        claudeEffort.sendAction(claudeEffort.action, to: claudeEffort.target)
+        codexEffort.selectItem(withTitle: "ultra")
+        codexEffort.sendAction(codexEffort.action, to: codexEffort.target)
+        #expect(Config.summary().claudeCLIEffort == "max")
+        #expect(Config.summary().codexCLIEffort == "ultra")
+        #expect(Config.summary().codexCLIModel == "codex-model")
+
+        claudeEffort.selectItem(at: 0)
+        claudeEffort.sendAction(claudeEffort.action, to: claudeEffort.target)
+        #expect(Config.value(.summaryClaudeCLIEffort, in: Config.raw()) == nil)
+        #expect(Config.summary().codexCLIEffort == "ultra")
     }
 
     @Test("Local engines are separate cards with their download sizes")

@@ -159,9 +159,11 @@ struct MeetingEgressTests {
         ])
         #expect(Array(LLMBackend.claudeArguments(system: "x", model: "claude-sonnet-5").suffix(2))
             == ["--model", "claude-sonnet-5"])
+        #expect(Array(LLMBackend.claudeArguments(system: "x", model: nil, effort: "max").suffix(2))
+            == ["--effort", "max"])
     }
 
-    @Test("Codex can override its model, runs read-only and leaves no session behind")
+    @Test("Codex can override its model and effort, runs read-only and leaves no session behind")
     func codexArgumentsArePinned() {
         let output = URL(fileURLWithPath: "/tmp/answer.txt")
         #expect(LLMBackend.codexArguments(output: output, mcpServers: []) == [
@@ -172,8 +174,10 @@ struct MeetingEgressTests {
             "--output-last-message", "/tmp/answer.txt",
             "-",
         ])
-        #expect(Array(LLMBackend.codexArguments(output: output, model: "custom-model", mcpServers: [])
-            .suffix(5)) == ["--model", "custom-model", "--output-last-message", "/tmp/answer.txt", "-"])
+        #expect(Array(LLMBackend.codexArguments(
+            output: output, model: "custom-model", effort: "xhigh", mcpServers: []).suffix(7))
+            == ["--model", "custom-model", "-c", #"model_reasoning_effort="xhigh""#,
+                "--output-last-message", "/tmp/answer.txt", "-"])
     }
 
     /// The read-only sandbox does not reach an MCP server's tools, which run

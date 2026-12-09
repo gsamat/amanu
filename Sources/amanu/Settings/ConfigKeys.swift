@@ -70,6 +70,8 @@ extension Config {
         case summaryAnthropicModel = "summary.anthropic_model"
         case summaryClaudeCLIModel = "summary.claude_cli_model"
         case summaryCodexCLIModel = "summary.codex_cli_model"
+        case summaryClaudeCLIEffort = "summary.claude_cli_effort"
+        case summaryCodexCLIEffort = "summary.codex_cli_effort"
         case summaryOllamaModel = "summary.ollama_model"
         case summaryOpenAIModel = "summary.openai_model"
         case summaryOpenAIBaseURL = "summary.openai_base_url"
