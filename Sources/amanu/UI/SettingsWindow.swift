@@ -627,7 +627,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// Redraw every control from the config file.
     private func refresh() {
-        let config = Config.raw()
+        let config = Config.separateSummaryModels(in: Config.raw())
         for row in rows {
             let stored = value(at: row.entry.path, in: config)
             switch row.entry.kind {
@@ -716,9 +716,11 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         // editing ends — a tab switch, another window, the window closing —
         // and a row still showing what the file already says has nothing to
         // commit.
-        guard SettingsSchema.changes(
-            resolution, from: value(at: entry.path, in: Config.raw()))
-        else { return }
+        let config = Config.separateSummaryModels(in: Config.raw())
+        let stored = value(at: entry.path, in: config)
+        if entry.path == Config.Key.summaryAnthropicModel.path,
+           case .text(let text) = input, text == stored as? String { return }
+        guard SettingsSchema.changes(resolution, from: stored) else { return }
 
         switch resolution {
         case .set(let value): Config.update(path: entry.path, value: value)

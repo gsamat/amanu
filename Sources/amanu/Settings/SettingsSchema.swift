@@ -107,6 +107,11 @@ enum SettingsSchema {
         let entries: [Entry]
     }
 
+    static var cliDefault: String { localised("CLI default", "По умолчанию в CLI") }
+    private static let cliEffortDefault = "default"
+    static let claudeCLIEfforts = ["low", "medium", "high", "xhigh", "max"]
+    static let codexCLIEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
+
     /// The shared language decision is independent of local-model support.
     private static var languageEntries: [Entry] {
         [
@@ -393,18 +398,37 @@ enum SettingsSchema {
                           + "не выключая всего остального."),
                   .choice(["auto", "claude-cli", "anthropic-api", "codex-cli", "openai-api", "ollama", "none"]),
                   default: "auto"),
-            Entry(["summary", "model"],
-                  localised("Anthropic model", "Модель Anthropic"),
+            Entry(["summary", "anthropic_model"],
+                  localised("Anthropic API model", "Модель Anthropic API"),
                   localised(
-                      "Used on the API path, and by the claude CLI once it is set here; left empty, the CLI uses whatever model Claude Code is set to.",
-                      "Для пути через API, а если задана здесь, то и для claude CLI; пусто — CLI берёт "
-                          + "ту модель, на которую настроен Claude Code."),
+                      "Used when Amanu summarizes with an Anthropic API key.",
+                      "Используется для саммари с ключом Anthropic API."),
                   .text, default: "claude-opus-5"),
+            Entry(["summary", "claude_cli_model"],
+                  localised("Claude Code CLI model", "Модель CLI Claude Code"),
+                  localised("A model ID or alias accepted by Claude Code. Leave empty for the CLI default.",
+                            "Имя или псевдоним модели Claude Code. Пусто — по умолчанию в CLI."),
+                  .text, describedAs: cliDefault, askedInSetup: true),
+            Entry(["summary", "claude_cli_effort"],
+                  localised("Claude Code reasoning effort", "Глубина рассуждений Claude Code"),
+                  localised("Reasoning effort for Claude Code. Available levels depend on the model and CLI version.",
+                            "Глубина рассуждений Claude Code. Доступные уровни зависят от модели и версии CLI."),
+                  .choice([cliEffortDefault] + claudeCLIEfforts), default: cliEffortDefault, askedInSetup: true),
+            Entry(["summary", "codex_cli_model"],
+                  localised("Codex CLI model", "Модель CLI Codex"),
+                  localised("A model ID accepted by Codex. Leave empty for the CLI default.",
+                            "Имя модели Codex. Пусто — по умолчанию в CLI."),
+                  .text, describedAs: cliDefault, askedInSetup: true),
+            Entry(["summary", "codex_cli_effort"],
+                  localised("Codex reasoning effort", "Глубина рассуждений Codex"),
+                  localised("Reasoning effort for Codex. Available levels depend on the model and CLI version.",
+                            "Глубина рассуждений Codex. Доступные уровни зависят от модели и версии CLI."),
+                  .choice([cliEffortDefault] + codexCLIEfforts), default: cliEffortDefault, askedInSetup: true),
             Entry(["summary", "openai_model"],
                   localised("OpenAI API model", "Модель OpenAI API"),
                   localised(
-                      "Used by the OpenAI API. Codex uses its own configured model.",
-                      "Для OpenAI API. Codex использует модель из собственных настроек."),
+                      "Used with an OpenAI or OpenAI-compatible API key.",
+                      "Используется с ключом OpenAI или OpenAI-compatible API."),
                   .text, default: "gpt-5"),
             Entry(["summary", "openai_base_url"],
                   localised("OpenAI-compatible Base URL", "Base URL OpenAI-compatible API"),
@@ -512,8 +536,8 @@ enum SettingsSchema {
             Entry(["speaker_names", "model"],
                   localised("Anthropic model for naming", "Модель Anthropic для имён"),
                   localised(
-                      "Naming is an easier job than summarizing; empty uses the summary's model.",
-                      "Имена — работа проще саммари; пусто — та же модель, что у саммари."),
+                      "Overrides the Anthropic API or Claude Code model for speaker naming. Leave empty to use the summary model.",
+                      "Задаёт модель Anthropic API или Claude Code для имён. Пусто — модель саммари."),
                   .text, describedAs: localised("the summary's model", "модель саммари")),
         ]),
 
@@ -755,6 +779,7 @@ enum SettingsSchema {
         "transcription.assemblyai.api_key", "transcription.elevenlabs.api_key",
         // Read-only compatibility for configurations written before the shared mode.
         "transcription.whisper.language",
+        "summary.model",
     ]
 
     /// Older releases exposed these choices. Retained audio now always becomes

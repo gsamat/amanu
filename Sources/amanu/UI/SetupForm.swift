@@ -201,6 +201,10 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
 
     private let summariesOn = NSSwitch()
     private let summaryCards = ChoiceGroup()
+    private let summaryClaudeCLIModel = NSTextField()
+    private let summaryCodexCLIModel = NSTextField()
+    private let summaryClaudeCLIEffort = NSPopUpButton()
+    private let summaryCodexCLIEffort = NSPopUpButton()
     private let keyProvider = NSSegmentedControl(
         labels: ["OpenAI", "Anthropic", "OpenAI-compatible"],
         trackingMode: .selectOne, target: nil, action: nil)
@@ -726,24 +730,35 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     }
 
     private func summaryChoices() -> NSView {
+        configureSummaryField(summaryClaudeCLIModel, id: Config.Key.summaryClaudeCLIModel.rawValue)
+        configureSummaryField(summaryCodexCLIModel, id: Config.Key.summaryCodexCLIModel.rawValue)
+        summaryClaudeCLIModel.placeholderString = SettingsSchema.cliDefault
+        summaryCodexCLIModel.placeholderString = SettingsSchema.cliDefault
+        configureSummaryEffort(summaryClaudeCLIEffort, key: .summaryClaudeCLIEffort,
+                               levels: SettingsSchema.claudeCLIEfforts)
+        configureSummaryEffort(summaryCodexCLIEffort, key: .summaryCodexCLIEffort,
+                               levels: SettingsSchema.codexCLIEfforts)
+        let cliModelTitle = localised("CLI model", "Модель CLI")
+        let effortTitle = localised("Reasoning effort", "Глубина рассуждений")
+        let subscriptionDetail = localised("Uses your subscription.", "По вашей подписке.")
         let claude = ChoiceCard(
             id: "claude-cli",
             title: "Claude Code",
-            detail: localised(
-                "On the subscription you're already signed into. No key.",
-                "По подписке, в которую вы уже вошли. Ключ не нужен."),
-            accessories: [link(
-                localised("Install it", "Установить"),
-                "https://claude.com/product/claude-code")])
+            detail: subscriptionDetail,
+            accessories: [
+                summaryFieldRow(cliModelTitle, summaryClaudeCLIModel, stacked: true),
+                summaryFieldRow(effortTitle, summaryClaudeCLIEffort, stacked: true),
+                link(localised("Install it", "Установить"), "https://claude.com/product/claude-code"),
+            ])
         let codex = ChoiceCard(
             id: "codex-cli",
             title: "Codex",
-            detail: localised(
-                "Same deal, on your OpenAI subscription.",
-                "То же самое, но по подписке OpenAI."),
-            accessories: [link(
-                localised("Install it", "Установить"),
-                "https://developers.openai.com/codex/cli/")])
+            detail: subscriptionDetail,
+            accessories: [
+                summaryFieldRow(cliModelTitle, summaryCodexCLIModel, stacked: true),
+                summaryFieldRow(effortTitle, summaryCodexCLIEffort, stacked: true),
+                link(localised("Install it", "Установить"), "https://developers.openai.com/codex/cli/"),
+            ])
 
         // Without this the switch still slides when you push it — NSSwitch
         // animates itself — while nothing at all happens: the choice is never
@@ -1211,6 +1226,17 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         keyProvider.selectedSegment == 1 ? "anthropic-api" : "openai-api"
     }
 
+    private var summaryFields: [(NSTextField, Config.Key)] {
+        [
+            (summaryClaudeCLIModel, .summaryClaudeCLIModel),
+            (summaryCodexCLIModel, .summaryCodexCLIModel),
+            (summaryOpenAIBaseURL, .summaryOpenAIBaseURL),
+            (summaryOpenAIModel, .summaryOpenAIModel),
+            (summaryOllamaBaseURL, .summaryOllamaBaseURL),
+            (summaryOllamaModel, .summaryOllamaModel),
+        ]
+    }
+
     private func configureSummaryField(_ field: NSTextField, id: String) {
         field.identifier = NSUserInterfaceItemIdentifier(id)
         field.font = SetupLayout.detailFont
@@ -1219,16 +1245,45 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
 
-    private func summaryFieldRow(_ title: String, _ field: NSTextField) -> NSView {
+    private func configureSummaryEffort(_ picker: NSPopUpButton, key: Config.Key, levels: [String]) {
+        picker.identifier = NSUserInterfaceItemIdentifier(key.rawValue)
+        picker.target = self
+        picker.action = #selector(summaryEffortChanged(_:))
+        picker.font = SetupLayout.detailFont
+        picker.toolTip = localised("Available levels depend on the model and CLI version.",
+                                   "Доступные уровни зависят от модели и версии CLI.")
+        picker.addItem(withTitle: SettingsSchema.cliDefault)
+        for level in levels {
+            picker.addItem(withTitle: level)
+            picker.itemArray.last?.representedObject = level
+        }
+    }
+
+    @objc private func summaryEffortChanged(_ picker: NSPopUpButton) {
+        guard let id = picker.identifier?.rawValue, let key = Config.Key(rawValue: id) else { return }
+        Config.update(path: key.path, value: picker.selectedItem?.representedObject as? String)
+        refresh()
+    }
+
+    private func summaryFieldRow(_ title: String, _ field: NSControl, stacked: Bool = false) -> NSView {
         let label = NSTextField(labelWithString: title)
         label.font = SetupLayout.detailFont
         label.textColor = .secondaryLabelColor
+        field.setAccessibilityLabel(title)
+        let row = NSStackView(views: [label, field])
+        // The CLI cards are narrow and model IDs can be long. Give the field
+        // a line of its own to leave room for the name and the placeholder.
+        if stacked {
+            row.orientation = .vertical
+            row.alignment = .leading
+            row.spacing = 4
+            field.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
+            return row
+        }
         // Wide enough for "URL сервера": at 62 the Russian label was cut to
         // "URL сервер" in the Ollama card, the width having been measured
         // against "Base URL" alone.
         label.widthAnchor.constraint(equalToConstant: 76).isActive = true
-        field.setAccessibilityLabel(title)
-        let row = NSStackView(views: [label, field])
         row.orientation = .horizontal
         row.alignment = .firstBaseline
         row.spacing = 8
@@ -1543,23 +1598,16 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         }
         if field === cloudKey { Task { await saveCloudKey() } }
         if field === summaryKey { Task { await saveSummaryKey() } }
-        let summaryPaths: [(NSTextField, Config.Key)] = [
-            (summaryOpenAIBaseURL, .summaryOpenAIBaseURL),
-            (summaryOpenAIModel, .summaryOpenAIModel),
-            (summaryOllamaBaseURL, .summaryOllamaBaseURL),
-            (summaryOllamaModel, .summaryOllamaModel),
-        ]
-        if let key = summaryPaths.first(where: { $0.0 === field })?.1 {
-            let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            // Do not freeze untouched defaults into `config.json` on focus loss:
-            // writing default Ollama settings would mark Ollama as explicitly
-            // configured and defeat `LLMBackend.isUnchosenFallback`.
-            let defaultValue = SettingsSchema.sections
-                .flatMap(\.entries)
-                .first { $0.path == key.path }?
-                .defaultValue as? String
-            let toStore: String? = (value.isEmpty || value == defaultValue) ? nil : value
-            Config.update(path: key.path, value: toStore)
+        if let key = summaryFields.first(where: { $0.0 === field })?.1,
+           let entry = SettingsSchema.everyEntry.first(where: { $0.path == key.path }) {
+            let resolution = SettingsSchema.resolve(.text(field.stringValue), for: entry)
+            let config = Config.separateSummaryModels(in: Config.raw())
+            guard SettingsSchema.changes(resolution, from: Config.value(key, in: config)) else { return }
+            switch resolution {
+            case .set(let value): Config.update(path: key.path, value: value)
+            case .clear: Config.update(path: key.path, value: nil)
+            case .invalid: return
+            }
             refresh()
             if key == .summaryOllamaBaseURL || key == .summaryOllamaModel {
                 detectToolsTask?.cancel()
@@ -1581,8 +1629,7 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     ///
     /// Ending editing here is the same path a click elsewhere takes — it fires
     /// `controlTextDidEndEditing`, which saves — and returning true keeps the
-    /// keystroke from travelling any further. Only these two fields swallow
-    /// Return: everywhere else in the window it should still mean Done.
+    /// keystroke from travelling to Done in fields that save when editing ends.
     func control(
         _ control: NSControl,
         textView: NSTextView,
@@ -1591,8 +1638,7 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         guard selector == #selector(NSResponder.insertNewline(_:)),
               control === cloudKey || control === summaryKey
                 || control === customLanguage
-                || control === summaryOpenAIBaseURL || control === summaryOpenAIModel
-                || control === summaryOllamaBaseURL || control === summaryOllamaModel
+                || summaryFields.contains(where: { $0.0 === control })
         else { return false }
         control.window?.makeFirstResponder(nil)
         return true
@@ -2003,6 +2049,18 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             keyProvider.selectedSegment = summary.backend == "anthropic-api" ? 1
                 : (summary.openAICompatible ? 2 : 0)
         }
+        if summaryClaudeCLIModel.currentEditor() == nil {
+            summaryClaudeCLIModel.stringValue = summary.claudeCLIModel ?? ""
+        }
+        if summaryCodexCLIModel.currentEditor() == nil {
+            summaryCodexCLIModel.stringValue = summary.codexCLIModel ?? ""
+        }
+        summaryClaudeCLIModel.isEnabled = summary.enabled
+        summaryCodexCLIModel.isEnabled = summary.enabled
+        summaryClaudeCLIEffort.selectItem(withTitle: summary.claudeCLIEffort ?? SettingsSchema.cliDefault)
+        summaryCodexCLIEffort.selectItem(withTitle: summary.codexCLIEffort ?? SettingsSchema.cliDefault)
+        summaryClaudeCLIEffort.isEnabled = summary.enabled
+        summaryCodexCLIEffort.isEnabled = summary.enabled
         summaryOpenAIBaseURL.stringValue = summary.openAIBaseURL
         summaryOpenAIModel.stringValue = summary.openAIModel
         summaryOllamaBaseURL.stringValue = summary.ollamaBaseURL

@@ -88,9 +88,7 @@ enum SpeakerNamer {
                 + "speaker_names.backend is none), so only your own name is applied")
             return finish(resolved, transcript: transcript, dir: dir, log: log)
         }
-        let backends = LLMBackend.available(
-            preference: route.preference, anthropicModel: route.anthropicModel
-        )
+        let backends = MeetingEgress.backends(for: route)
         if backends.isEmpty {
             log("naming — \(route.preference) is not available on this Mac")
         }

@@ -57,13 +57,22 @@ struct MeetingEgressTests {
     @Test("A model chosen by hand is carried; the default is left to each backend")
     func modelsAreCarriedOnlyWhenChosen() {
         #expect(Self.route(.summary)?.anthropicModel == nil)
+        #expect(Self.route(.summary)?.claudeCLIModel == nil)
         #expect(Self.route(.summary, summary: ["model": "claude-sonnet-5"])?.anthropicModel
+            == "claude-sonnet-5")
+        #expect(Self.route(.summary, summary: ["model": "claude-sonnet-5"])?.claudeCLIModel
             == "claude-sonnet-5")
         #expect(Self.route(.speakerNames, summary: ["model": "claude-sonnet-5"])?.anthropicModel
             == "claude-sonnet-5")
         #expect(Self.route(
             .speakerNames, summary: ["model": "claude-sonnet-5"], names: ["model": "claude-haiku-5"]
         )?.anthropicModel == "claude-haiku-5")
+        let separate = ["anthropic_model": "api-model", "claude_cli_model": "cli-model"]
+        #expect(Self.route(.summary, summary: separate)?.anthropicModel == "api-model")
+        #expect(Self.route(.summary, summary: ["anthropic_model": "api-model"])?.claudeCLIModel == nil)
+        #expect(Self.route(.speakerNames, summary: separate)?.claudeCLIModel == "cli-model")
+        #expect(Self.route(.speakerNames, summary: separate, names: ["model": "naming-model"])?
+            .claudeCLIModel == "naming-model")
     }
 
     @Test("A preference nobody recognises allows no backend at all")
@@ -150,9 +159,11 @@ struct MeetingEgressTests {
         ])
         #expect(Array(LLMBackend.claudeArguments(system: "x", model: "claude-sonnet-5").suffix(2))
             == ["--model", "claude-sonnet-5"])
+        #expect(Array(LLMBackend.claudeArguments(system: "x", model: nil, effort: "max").suffix(2))
+            == ["--effort", "max"])
     }
 
-    @Test("Codex keeps its own model, runs read-only and leaves no session behind")
+    @Test("Codex can override its model and effort, runs read-only and leaves no session behind")
     func codexArgumentsArePinned() {
         let output = URL(fileURLWithPath: "/tmp/answer.txt")
         #expect(LLMBackend.codexArguments(output: output, mcpServers: []) == [
@@ -163,6 +174,10 @@ struct MeetingEgressTests {
             "--output-last-message", "/tmp/answer.txt",
             "-",
         ])
+        #expect(Array(LLMBackend.codexArguments(
+            output: output, model: "custom-model", effort: "xhigh", mcpServers: []).suffix(7))
+            == ["--model", "custom-model", "-c", #"model_reasoning_effort="xhigh""#,
+                "--output-last-message", "/tmp/answer.txt", "-"])
     }
 
     /// The read-only sandbox does not reach an MCP server's tools, which run

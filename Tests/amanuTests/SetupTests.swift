@@ -770,6 +770,51 @@ struct SetupTests {
         }
     }
 
+    @Test("CLI model and effort controls save independently and can restore the defaults", .freshHome)
+    @MainActor
+    func cliModelFieldsSaveIndependently() throws {
+        try Home.current.writeConfig(["summary": ["model": "claude-sonnet-5"]])
+        let form = SetupForm()
+        defer { form.stop() }
+        form.refresh()
+        let claude = try Self.control(NSTextField.self, "summary.claude_cli_model", in: form.view)
+        let codex = try Self.control(NSTextField.self, "summary.codex_cli_model", in: form.view)
+        let endEditing = NSControl.textDidEndEditingNotification
+
+        #expect(claude.stringValue == "claude-sonnet-5")
+        #expect(codex.stringValue.isEmpty)
+        form.controlTextDidEndEditing(Notification(name: endEditing, object: claude))
+        #expect(Config.value(.legacySummaryModel, in: Config.raw()) as? String == "claude-sonnet-5")
+
+        codex.stringValue = " codex-model "
+        form.controlTextDidEndEditing(Notification(name: endEditing, object: codex))
+        #expect(Config.summary().codexCLIModel == "codex-model")
+        #expect(Config.summary().openAIModel == "gpt-5")
+
+        claude.stringValue = ""
+        form.controlTextDidEndEditing(Notification(name: endEditing, object: claude))
+        #expect(Config.summary().claudeCLIModel == nil)
+        #expect(Config.summary().model == "claude-sonnet-5")
+        #expect(Config.value(.legacySummaryModel, in: Config.raw()) == nil)
+
+        let claudeEffort = try Self.control(NSPopUpButton.self, "summary.claude_cli_effort", in: form.view)
+        let codexEffort = try Self.control(NSPopUpButton.self, "summary.codex_cli_effort", in: form.view)
+        #expect(claudeEffort.indexOfSelectedItem == 0)
+        #expect(codexEffort.indexOfSelectedItem == 0)
+        claudeEffort.selectItem(withTitle: "max")
+        claudeEffort.sendAction(claudeEffort.action, to: claudeEffort.target)
+        codexEffort.selectItem(withTitle: "ultra")
+        codexEffort.sendAction(codexEffort.action, to: codexEffort.target)
+        #expect(Config.summary().claudeCLIEffort == "max")
+        #expect(Config.summary().codexCLIEffort == "ultra")
+        #expect(Config.summary().codexCLIModel == "codex-model")
+
+        claudeEffort.selectItem(at: 0)
+        claudeEffort.sendAction(claudeEffort.action, to: claudeEffort.target)
+        #expect(Config.value(.summaryClaudeCLIEffort, in: Config.raw()) == nil)
+        #expect(Config.summary().codexCLIEffort == "ultra")
+    }
+
     @Test("Local engines are separate cards with their download sizes")
     @MainActor
     func localEngineCards() throws {
