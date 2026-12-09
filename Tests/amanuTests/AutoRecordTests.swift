@@ -234,13 +234,17 @@ final class FakeCalendar: MeetingCalendar {
         }
     }
 
-    func bestMatch(for date: Date) -> CalendarWatcher.Meeting? {
-        meetings.first { $0.start <= date && $0.end >= date }
+    func bestMatch(
+        for date: Date, isHandled: (CalendarWatcher.Meeting) -> Bool
+    ) -> CalendarWatcher.Meeting? {
+        CalendarWatcher.bestMatch(in: meetings.filter {
+            $0.start < date.addingTimeInterval(8 * 60) && $0.end > date.addingTimeInterval(-8 * 60)
+        }, for: date, isHandled: isHandled)
     }
 
     static func meeting(id: String, start: Date, minutes: Double = 30) -> CalendarWatcher.Meeting {
         CalendarWatcher.Meeting(
-            id: id, title: "Weekly", start: start, end: start.addingTimeInterval(minutes * 60),
+            id: id, title: id, start: start, end: start.addingTimeInterval(minutes * 60),
             attendees: ["a", "b"], link: nil, looksLikeCall: true)
     }
 }
@@ -257,6 +261,7 @@ final class AutoRecordHarness {
     var refuseStarts = false
     private(set) var attempts: [RecordingSession.Trigger] = []
     private(set) var starts: [RecordingSession.Trigger] = []
+    private(set) var meetingTitles: [String?] = []
     private(set) var stops: [String] = []
     private(set) var saved: [Bool] = []
     var controller: AutoRecordController!
@@ -281,10 +286,11 @@ final class AutoRecordHarness {
             },
             now: { [unowned self] in now })
         controller.currentSession = { [unowned self] in session }
-        controller.startRecording = { [unowned self] trigger, _ in
+        controller.startRecording = { [unowned self] trigger, context in
             attempts.append(trigger)
             guard !refuseStarts else { return false }
             starts.append(trigger)
+            meetingTitles.append(context.title)
             session = FakeAutoSession(startedAt: now, trigger: trigger)
             return true
         }
@@ -390,6 +396,45 @@ struct AutoRecordLoopTests {
         h.run(for: h.settings.stopDelay + 10)
         #expect(h.stops == ["call-ended"])
         #expect(h.controller.phase == .watching)
+    }
+
+    @Test("A new mic recording can take the next calendar call up to three minutes early",
+          arguments: [
+              (74, 0, "Second call"),
+              (180, 0, "Second call"),
+              (181, 0, "First call"),
+              (74, -30, "First call"),
+              (74, 600, "First call"),
+          ])
+    func earlyMicHandoff(secondsEarly: Int, nextStartOffset: Int, expected: String) {
+        let calendar = FakeCalendar()
+        let h = AutoRecordHarness(calendar: calendar) {
+            $0.calendar = false
+            $0.startDelay = 5
+            $0.stopDelay = 20
+        }
+        let firstStart = h.now
+        let firstEnd = firstStart.addingTimeInterval(30 * 60)
+        calendar.meetings = [
+            FakeCalendar.meeting(id: "First call", start: firstStart),
+            FakeCalendar.meeting(
+                id: "Second call", start: firstEnd.addingTimeInterval(TimeInterval(nextStartOffset))),
+        ]
+
+        h.micActive = true
+        h.run(for: 10)
+        #expect(h.meetingTitles == ["First call"])
+
+        h.now = firstStart.addingTimeInterval(24 * 60)
+        h.session?.lastSystemSoundAt = h.now
+        h.micActive = false
+        h.run(for: 30)
+        #expect(h.stops == ["call-ended"])
+
+        h.now = firstEnd.addingTimeInterval(-TimeInterval(secondsEarly + 10))
+        h.micActive = true
+        h.run(for: 10)
+        #expect(h.meetingTitles == ["First call", expected])
     }
 
     @Test("A finished calendar event ends the recording once the far end is quiet")

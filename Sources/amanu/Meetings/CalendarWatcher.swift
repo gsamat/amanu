@@ -23,10 +23,13 @@ final class CalendarWatcher {
         /// True when the event has other people or a conference link — the
         /// difference between a meeting and "dentist, 15:00".
         let looksLikeCall: Bool
+        var acceptedByCurrentUser = false
+        var isConfirmed = false
     }
 
     private let store: EKEventStore
     private(set) var authorized: Bool
+    private static let earlyHandoffWindow: TimeInterval = 3 * 60
 
     init(store: EKEventStore = EKEventStore(), authorized: Bool = false) {
         self.store = store
@@ -74,9 +77,41 @@ final class CalendarWatcher {
     /// The event that best describes a recording started at `date` — used to
     /// name the session folder even when the recording began some other way.
     /// Prefers something with other people in it over a solo block.
-    func bestMatch(for date: Date) -> Meeting? {
+    func bestMatch(for date: Date, isHandled: (Meeting) -> Bool) -> Meeting? {
         let candidates = meetings(around: date, slack: 8 * 60)
-        return candidates.first { $0.looksLikeCall } ?? candidates.first
+        return Self.bestMatch(in: candidates, for: date, isHandled: isHandled)
+    }
+
+    static func bestMatch(
+        in candidates: [Meeting], for date: Date, isHandled: (Meeting) -> Bool = { _ in false }
+    ) -> Meeting? {
+        func ranksBefore(_ lhs: Meeting, _ rhs: Meeting) -> Bool {
+            if lhs.looksLikeCall != rhs.looksLikeCall { return lhs.looksLikeCall }
+
+            let lhsActive = lhs.start <= date
+            let rhsActive = rhs.start <= date
+            if lhsActive != rhsActive { return lhsActive }
+            if lhs.start != rhs.start {
+                return lhsActive ? lhs.start > rhs.start : lhs.start < rhs.start
+            }
+
+            if lhs.acceptedByCurrentUser != rhs.acceptedByCurrentUser {
+                return lhs.acceptedByCurrentUser
+            }
+            return lhs.isConfirmed && !rhs.isConfirmed
+        }
+
+        // The query includes recently ended events, which must not name a new recording.
+        let eligible = candidates.filter { $0.end > date }
+        let match = eligible.min(by: ranksBefore)
+        guard let match, match.looksLikeCall, match.start <= date, isHandled(match) else { return match }
+
+        // A fresh mic start near the boundary can be the next meeting joining early.
+        // Keep the active match as a fallback for reconnects.
+        let handoffDeadline = date.addingTimeInterval(earlyHandoffWindow)
+        return eligible.filter {
+            $0.looksLikeCall && $0.start >= match.end && $0.start <= handoffDeadline && !isHandled($0)
+        }.min(by: ranksBefore) ?? match
     }
 
     // MARK: -
@@ -104,7 +139,8 @@ final class CalendarWatcher {
     }
 
     private static func convert(_ event: EKEvent) -> Meeting {
-        let attendees = (event.attendees ?? []).compactMap { participant -> String? in
+        let participants = event.attendees ?? []
+        let attendees = participants.compactMap { participant -> String? in
             participant.name
                 ?? participant.url.absoluteString.replacingOccurrences(of: "mailto:", with: "")
         }
@@ -129,7 +165,11 @@ final class CalendarWatcher {
             link: link,
             // Self counts as an attendee, so "other people" means more than one.
             looksLikeCall: attendees.count > 1
-                || Self.conferenceMarkers.contains { haystack.contains($0) }
+                || Self.conferenceMarkers.contains { haystack.contains($0) },
+            acceptedByCurrentUser: participants.contains {
+                $0.isCurrentUser && $0.participantStatus == .accepted
+            },
+            isConfirmed: event.status == .confirmed
         )
     }
 
