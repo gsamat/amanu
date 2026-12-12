@@ -248,6 +248,36 @@ struct RecordingsWindowTests {
         #expect(!window.listLines.contains("2026-09-28-100000-later"))
     }
 
+    @Test("After a selected recording disappears, selection stays at its slot or steps up from the end")
+    func selectionAfterRemoval() throws {
+        let root = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try Self.session("2026-09-28-110000-first", in: root)
+        _ = try Self.session("2026-09-28-100000-second", in: root)
+        _ = try Self.session("2026-09-28-090000-third", in: root)
+        let all = SessionInventory.scan(root: root)
+        #expect(all.map(\.name) == [
+            "2026-09-28-110000-first",
+            "2026-09-28-100000-second",
+            "2026-09-28-090000-third",
+        ])
+        let (a, b, c) = (all[0].dir, all[1].dir, all[2].dir)
+
+        // Removing the middle row selects the row that slid up into index 1.
+        let afterMiddle = all.filter { $0.dir != b }
+        #expect(RecordingsWindow.nextSelectionRow(previousDir: b, previousRow: 1, in: afterMiddle) == 1)
+
+        // Removing the last row steps back to the new last row.
+        let afterLast = afterMiddle.filter { $0.dir != c }
+        #expect(RecordingsWindow.nextSelectionRow(previousDir: c, previousRow: 1, in: afterLast) == 0)
+
+        // Removing the only remaining row clears selection.
+        #expect(RecordingsWindow.nextSelectionRow(previousDir: a, previousRow: 0, in: []) == nil)
+
+        // Keeping the selected recording preserves it even if its index shifts.
+        #expect(RecordingsWindow.nextSelectionRow(previousDir: c, previousRow: 1, in: all) == 2)
+    }
+
     @Test("Moved to another recordings folder, the window lists that folder")
     func anotherFolderIsListed() async throws {
         let first = try Self.folder()
