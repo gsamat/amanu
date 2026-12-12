@@ -23,10 +23,17 @@ final class CalendarWatcher {
         /// True when the event has other people or a conference link — the
         /// difference between a meeting and "dentist, 15:00".
         let looksLikeCall: Bool
+        var acceptedByCurrentUser: Bool = false
+        var declinedByCurrentUser: Bool = false
+        var isConfirmed: Bool = false
     }
 
     private let store: EKEventStore
     private(set) var authorized: Bool
+    /// When a call ends a couple of minutes early and the next back-to-back
+    /// call joins ahead of its slot, a fresh mic-triggered recording hands off
+    /// to the upcoming call within this window.
+    static let earlyHandoffWindow: TimeInterval = 3 * 60
 
     init(store: EKEventStore = EKEventStore(), authorized: Bool = false) {
         self.store = store
@@ -73,10 +80,58 @@ final class CalendarWatcher {
 
     /// The event that best describes a recording started at `date` — used to
     /// name the session folder even when the recording began some other way.
-    /// Prefers something with other people in it over a solo block.
-    func bestMatch(for date: Date) -> Meeting? {
+    /// Prefers an active call over an upcoming one and ignores events that have
+    /// already ended.
+    func bestMatch(for date: Date, isHandled: (Meeting) -> Bool = { _ in false }) -> Meeting? {
         let candidates = meetings(around: date, slack: 8 * 60)
-        return candidates.first { $0.looksLikeCall } ?? candidates.first
+        return Self.bestMatch(in: candidates, for: date, isHandled: isHandled)
+    }
+
+    static func bestMatch(
+        in candidates: [Meeting],
+        for date: Date,
+        isHandled: (Meeting) -> Bool = { _ in false }
+    ) -> Meeting? {
+        func ranksBefore(_ lhs: Meeting, _ rhs: Meeting) -> Bool {
+            if lhs.looksLikeCall != rhs.looksLikeCall { return lhs.looksLikeCall }
+            if lhs.declinedByCurrentUser != rhs.declinedByCurrentUser {
+                return !lhs.declinedByCurrentUser
+            }
+            let lhsActive = lhs.start <= date
+            let rhsActive = rhs.start <= date
+            if lhsActive != rhsActive { return lhsActive }
+            if lhs.start != rhs.start {
+                return lhsActive ? lhs.start > rhs.start : lhs.start < rhs.start
+            }
+            if lhs.acceptedByCurrentUser != rhs.acceptedByCurrentUser {
+                return lhs.acceptedByCurrentUser
+            }
+            return lhs.isConfirmed && !rhs.isConfirmed
+        }
+
+        // The ±8 min query intentionally catches events near the boundary, which
+        // includes recently ended calls; an ended call must never name a new
+        // recording that started after its slot closed.
+        let eligible = candidates.filter { $0.end > date }
+        guard let primary = eligible.min(by: ranksBefore) else { return nil }
+        guard primary.looksLikeCall, primary.start <= date, isHandled(primary) else {
+            return primary
+        }
+
+        // The active call was already recorded (or manually stopped), so a
+        // fresh recording starting right before the next back-to-back slot is
+        // almost certainly the next call joining early. Keep `primary` as the
+        // fallback when no upcoming slot is imminent (e.g. a reconnect).
+        let deadline = date.addingTimeInterval(earlyHandoffWindow)
+        return eligible
+            .filter {
+                $0.looksLikeCall
+                    && !$0.declinedByCurrentUser
+                    && $0.start >= primary.end
+                    && $0.start <= deadline
+                    && !isHandled($0)
+            }
+            .min(by: ranksBefore) ?? primary
     }
 
     // MARK: -
@@ -104,7 +159,8 @@ final class CalendarWatcher {
     }
 
     private static func convert(_ event: EKEvent) -> Meeting {
-        let attendees = (event.attendees ?? []).compactMap { participant -> String? in
+        let participants = event.attendees ?? []
+        let attendees = participants.compactMap { participant -> String? in
             participant.name
                 ?? participant.url.absoluteString.replacingOccurrences(of: "mailto:", with: "")
         }
@@ -129,7 +185,14 @@ final class CalendarWatcher {
             link: link,
             // Self counts as an attendee, so "other people" means more than one.
             looksLikeCall: attendees.count > 1
-                || Self.conferenceMarkers.contains { haystack.contains($0) }
+                || Self.conferenceMarkers.contains { haystack.contains($0) },
+            acceptedByCurrentUser: participants.contains {
+                $0.isCurrentUser && $0.participantStatus == .accepted
+            },
+            declinedByCurrentUser: participants.contains {
+                $0.isCurrentUser && $0.participantStatus == .declined
+            },
+            isConfirmed: event.status == .confirmed
         )
     }
 

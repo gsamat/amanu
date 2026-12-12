@@ -234,8 +234,11 @@ final class FakeCalendar: MeetingCalendar {
         }
     }
 
-    func bestMatch(for date: Date) -> CalendarWatcher.Meeting? {
-        meetings.first { $0.start <= date && $0.end >= date }
+    func bestMatch(
+        for date: Date,
+        isHandled: (CalendarWatcher.Meeting) -> Bool
+    ) -> CalendarWatcher.Meeting? {
+        CalendarWatcher.bestMatch(in: meetings, for: date, isHandled: isHandled)
     }
 
     static func meeting(id: String, start: Date, minutes: Double = 30) -> CalendarWatcher.Meeting {
@@ -257,6 +260,7 @@ final class AutoRecordHarness {
     var refuseStarts = false
     private(set) var attempts: [RecordingSession.Trigger] = []
     private(set) var starts: [RecordingSession.Trigger] = []
+    private(set) var startedTitles: [String?] = []
     private(set) var stops: [String] = []
     private(set) var saved: [Bool] = []
     var controller: AutoRecordController!
@@ -281,10 +285,11 @@ final class AutoRecordHarness {
             },
             now: { [unowned self] in now })
         controller.currentSession = { [unowned self] in session }
-        controller.startRecording = { [unowned self] trigger, _ in
+        controller.startRecording = { [unowned self] trigger, context in
             attempts.append(trigger)
             guard !refuseStarts else { return false }
             starts.append(trigger)
+            startedTitles.append(context.title)
             session = FakeAutoSession(startedAt: now, trigger: trigger)
             return true
         }
@@ -548,5 +553,35 @@ struct AutoRecordLoopTests {
         #expect(h.starts.isEmpty)
         h.run(for: 15)
         #expect(h.starts == [.micActivity])
+    }
+
+    @Test("Back-to-back mic recording starting early hands off from the handled call to the next")
+    func backToBackMicRecordingHandsOffEarly() {
+        let cal = FakeCalendar()
+        let h = AutoRecordHarness(calendar: cal) { $0.calendar = false }
+        let startA = h.now
+        let startB = startA.addingTimeInterval(30 * 60)
+        cal.meetings = [
+            CalendarWatcher.Meeting(
+                id: "call-a", title: "Call A", start: startA, end: startB,
+                attendees: ["me", "alice"], link: nil, looksLikeCall: true),
+            CalendarWatcher.Meeting(
+                id: "call-b", title: "Call B", start: startB, end: startB.addingTimeInterval(30 * 60),
+                attendees: ["me", "bob"], link: nil, looksLikeCall: true),
+        ]
+
+        // Record Call A via mic and end it early.
+        h.micActive = true
+        h.run(for: 20)
+        #expect(h.startedTitles.last == "Call A")
+        h.micActive = false
+        h.run(for: 2 * 60)
+        #expect(h.session == nil)
+
+        // Jump to 90 seconds before Call B starts and join Call B via mic.
+        h.now = startB.addingTimeInterval(-90)
+        h.micActive = true
+        h.run(for: 20)
+        #expect(h.startedTitles.last == "Call B")
     }
 }

@@ -16,19 +16,111 @@ struct CalendarWatcherTests {
         let work = store.addMeeting("Work meeting", starting: now)
         let watcher = CalendarWatcher(store: store, authorized: true)
 
-        #expect(watcher.bestMatch(for: now)?.title == "Family meeting")
+        // Work started more recently than Family, so it is the active match.
+        #expect(watcher.bestMatch(for: now)?.title == "Work meeting")
         #expect(watcher.justStarted(now: now, window: 180).map(\.title) ==
                 ["Family meeting", "Work meeting"])
 
-        try Home.current.writeConfig(["excluded_calendar_ids": [family.calendarIdentifier]])
-        #expect(watcher.bestMatch(for: now)?.title == "Work meeting")
-        #expect(watcher.justStarted(now: now, window: 180).map(\.title) == ["Work meeting"])
+        try Home.current.writeConfig(["excluded_calendar_ids": [work.calendarIdentifier]])
+        #expect(watcher.bestMatch(for: now)?.title == "Family meeting")
+        #expect(watcher.justStarted(now: now, window: 180).map(\.title) == ["Family meeting"])
 
         try Home.current.writeConfig([
             "excluded_calendar_ids": [family.calendarIdentifier, work.calendarIdentifier],
         ])
         #expect(watcher.bestMatch(for: now) == nil)
         #expect(watcher.justStarted(now: now, window: 180).isEmpty)
+    }
+
+    @Test("Back-to-back calls ignore the recently ended slot and match the active call")
+    func backToBackPicksActiveOverEnded() {
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        let callA = CalendarWatcher.Meeting(
+            id: "a", title: "Call A",
+            start: base, end: base.addingTimeInterval(30 * 60),
+            attendees: ["me", "alice"], link: "https://zoom.us/j/1", looksLikeCall: true)
+        let callB = CalendarWatcher.Meeting(
+            id: "b", title: "Call B",
+            start: base.addingTimeInterval(30 * 60), end: base.addingTimeInterval(60 * 60),
+            attendees: ["me", "bob"], link: "https://zoom.us/j/2", looksLikeCall: true)
+
+        // Two minutes into Call B: Call A still falls inside the ±8 min EventKit
+        // query, yet must not win over the active call.
+        let picked = CalendarWatcher.bestMatch(
+            in: [callA, callB], for: base.addingTimeInterval(32 * 60))
+        #expect(picked?.id == "b")
+
+        // When only Call A existed and has already ended, it returns nil instead
+        // of misnaming a new ad-hoc recording.
+        let afterAOnly = CalendarWatcher.bestMatch(
+            in: [callA], for: base.addingTimeInterval(32 * 60))
+        #expect(afterAOnly == nil)
+    }
+
+    @Test("Handled active call hands off to an imminent back-to-back call within 3 minutes")
+    func earlyHandoffToNextBackToBackCall() {
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        let callA = CalendarWatcher.Meeting(
+            id: "a", title: "Call A",
+            start: base, end: base.addingTimeInterval(30 * 60),
+            attendees: ["me", "alice"], link: "https://zoom.us/j/1", looksLikeCall: true)
+        let callB = CalendarWatcher.Meeting(
+            id: "b", title: "Call B",
+            start: base.addingTimeInterval(30 * 60), end: base.addingTimeInterval(60 * 60),
+            attendees: ["me", "bob"], link: "https://zoom.us/j/2", looksLikeCall: true)
+
+        // 74 seconds early, Call A already handled → hand off to Call B.
+        let early = CalendarWatcher.bestMatch(
+            in: [callA, callB],
+            for: base.addingTimeInterval(30 * 60 - 74),
+            isHandled: { $0.id == "a" })
+        #expect(early?.id == "b")
+
+        // Exactly at the 3-minute boundary → hand off.
+        let atBoundary = CalendarWatcher.bestMatch(
+            in: [callA, callB],
+            for: base.addingTimeInterval(30 * 60 - 180),
+            isHandled: { $0.id == "a" })
+        #expect(atBoundary?.id == "b")
+
+        // 3m01s early → too far ahead, stay on Call A (e.g. a reconnect).
+        let tooEarly = CalendarWatcher.bestMatch(
+            in: [callA, callB],
+            for: base.addingTimeInterval(30 * 60 - 181),
+            isHandled: { $0.id == "a" })
+        #expect(tooEarly?.id == "a")
+
+        // If Call B was already handled too, fall back to Call A.
+        let bothHandled = CalendarWatcher.bestMatch(
+            in: [callA, callB],
+            for: base.addingTimeInterval(30 * 60 - 60),
+            isHandled: { _ in true })
+        #expect(bothHandled?.id == "a")
+    }
+
+    @Test("Same-start ties prefer non-declined, accepted, then confirmed calls")
+    func tieBreakingPrefersAcceptedAndNonDeclined() {
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        let end = base.addingTimeInterval(30 * 60)
+        let declined = CalendarWatcher.Meeting(
+            id: "declined", title: "Declined", start: base, end: end,
+            attendees: ["me", "a"], link: nil, looksLikeCall: true,
+            declinedByCurrentUser: true, isConfirmed: true)
+        let tentative = CalendarWatcher.Meeting(
+            id: "tentative", title: "Tentative", start: base, end: end,
+            attendees: ["me", "b"], link: nil, looksLikeCall: true)
+        let confirmed = CalendarWatcher.Meeting(
+            id: "confirmed", title: "Confirmed", start: base, end: end,
+            attendees: ["me", "c"], link: nil, looksLikeCall: true,
+            isConfirmed: true)
+        let accepted = CalendarWatcher.Meeting(
+            id: "accepted", title: "Accepted", start: base, end: end,
+            attendees: ["me", "d"], link: nil, looksLikeCall: true,
+            acceptedByCurrentUser: true)
+
+        #expect(CalendarWatcher.bestMatch(in: [declined, tentative], for: base)?.id == "tentative")
+        #expect(CalendarWatcher.bestMatch(in: [tentative, confirmed], for: base)?.id == "confirmed")
+        #expect(CalendarWatcher.bestMatch(in: [confirmed, accepted], for: base)?.id == "accepted")
     }
 
     @Test("The picker saves a checkbox change and restores it when reopened", .freshHome)
