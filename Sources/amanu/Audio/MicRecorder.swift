@@ -68,15 +68,15 @@ final class MicRecorder: @unchecked Sendable {
         var outputNow: String?
 
         func meta(iso: ISO8601DateFormatter) -> [String: Any] {
-            var fields: [String: Any] = ["at": iso.string(from: at)]
-            if let gapMs { fields["gap_ms"] = gapMs }
-            if let paddedMs { fields["padded_ms"] = paddedMs }
-            if let voiceProcessing { fields["voice_processing"] = voiceProcessing }
-            if let inputWas { fields["input_was"] = inputWas }
-            if let inputNow { fields["input_now"] = inputNow }
-            if let outputWas { fields["output_was"] = outputWas }
-            if let outputNow { fields["output_now"] = outputNow }
-            return fields
+            MicRecorder.metaDict(["at": iso.string(from: at)], [
+                ("gap_ms", gapMs),
+                ("padded_ms", paddedMs),
+                ("voice_processing", voiceProcessing),
+                ("input_was", inputWas),
+                ("input_now", inputNow),
+                ("output_was", outputWas),
+                ("output_now", outputNow),
+            ])
         }
     }
 
@@ -95,20 +95,30 @@ final class MicRecorder: @unchecked Sendable {
         let sampleFormat: String?
 
         var meta: [String: Any] {
-            var fields: [String: Any] = [
+            MicRecorder.metaDict([
                 "requested_voice_processing": requestedVoiceProcessing,
                 "initial_voice_processing": initialVoiceProcessing,
                 "final_voice_processing": finalVoiceProcessing,
                 "fell_back_to_raw": requestedVoiceProcessing
                     && (!initialVoiceProcessing || !finalVoiceProcessing),
-            ]
-            if let inputDevice { fields["input_device"] = inputDevice }
-            if let outputDevice { fields["output_device"] = outputDevice }
-            if let sampleRate { fields["sample_rate_hz"] = Int(sampleRate.rounded()) }
-            if let channels { fields["channels"] = channels }
-            if let sampleFormat { fields["sample_format"] = sampleFormat }
-            return fields
+            ], [
+                ("input_device", inputDevice),
+                ("output_device", outputDevice),
+                ("sample_rate_hz", sampleRate.map { Int($0.rounded()) }),
+                ("channels", channels),
+                ("sample_format", sampleFormat),
+            ])
         }
+    }
+
+    private static func metaDict(
+        _ base: [String: Any], _ optionalFields: [(String, Any?)]
+    ) -> [String: Any] {
+        var fields = base
+        for (key, value) in optionalFields {
+            if let value { fields[key] = value }
+        }
+        return fields
     }
 
     private var engine: AVAudioEngine?
