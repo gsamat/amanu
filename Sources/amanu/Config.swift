@@ -65,15 +65,7 @@ enum Config {
     /// reason as the cloud provider: both cloud and local may be enabled, so
     /// the single `engine` value cannot remember both choices.
     static func transcriptionLocalEngine() -> String {
-        let configured = string(.transcriptionLocalEngine, in: load())
-        guard localEngines.contains(configured) else {
-            let fallback = defaultString(.transcriptionLocalEngine)
-            FileHandle.standardError.write(Data(
-                "warning: unknown local engine \"\(configured)\" — using \(fallback)\n".utf8
-            ))
-            return fallback
-        }
-        return configured
+        validatedEngine(.transcriptionLocalEngine, allowed: localEngines, label: "local")
     }
 
     /// Which cloud engine `auto` reaches for. It only decides the provider —
@@ -85,11 +77,15 @@ enum Config {
     /// leave this Mac", provider cards for "to whom". Turning the switch off
     /// and on again should not lose the answer to the second one.
     static func transcriptionCloudProvider() -> String {
-        let configured = string(.transcriptionCloud, in: load())
-        guard cloudEngines.contains(configured) else {
-            let fallback = defaultString(.transcriptionCloud)
+        validatedEngine(.transcriptionCloud, allowed: cloudEngines, label: "cloud")
+    }
+
+    private static func validatedEngine(_ key: Key, allowed: Set<String>, label: String) -> String {
+        let configured = string(key, in: load())
+        guard allowed.contains(configured) else {
+            let fallback = defaultString(key)
             FileHandle.standardError.write(Data(
-                "warning: unknown cloud engine \"\(configured)\" — using \(fallback)\n".utf8
+                "warning: unknown \(label) engine \"\(configured)\" — using \(fallback)\n".utf8
             ))
             return fallback
         }
@@ -531,6 +527,16 @@ enum Config {
         /// told one when somebody chose it, and otherwise keeps whatever
         /// Claude Code is set to — which a subscription may be limited to.
         var configuredModel: String?
+        /// Explicit model override for the `claude` CLI (`summary.claude_cli_model`),
+        /// independent from the Anthropic API model.
+        var claudeCLIModel: String?
+        /// Optional `--effort` level for the `claude` CLI; nil leaves the CLI's default.
+        var claudeCLIEffort: String?
+        /// Explicit model override for `codex exec --model` (`summary.codex_cli_model`),
+        /// independent from the OpenAI API model.
+        var codexCLIModel: String?
+        /// Optional `model_reasoning_effort` for `codex exec`; nil leaves the CLI's default.
+        var codexCLIEffort: String?
         var ollamaModel = Config.defaultString(.summaryOllamaModel)
         var ollamaBaseURL = Config.defaultString(.summaryOllamaBaseURL)
         var template = Config.defaultString(.summaryTemplate)
@@ -540,6 +546,9 @@ enum Config {
         /// guess nobody made; see `LLMBackend.isUnchosenFallback`.
         var ollamaConfigured = false
     }
+
+    static let claudeEffortLevels: Set<String> = ["low", "medium", "high", "xhigh", "max"]
+    static let codexEffortLevels: Set<String> = ["minimal", "low", "medium", "high", "xhigh"]
 
     static func summary() -> SummarySettings {
         summary(in: load())
@@ -555,6 +564,10 @@ enum Config {
         settings.language = text(.summaryLanguage, in: root)
         settings.model = string(.summaryModel, in: root)
         settings.configuredModel = text(.summaryModel, in: root)
+        settings.claudeCLIModel = text(.summaryClaudeCLIModel, in: root)?.trimmed
+        settings.claudeCLIEffort = optionalEffort(.summaryClaudeCLIEffort, allowed: claudeEffortLevels, in: root)
+        settings.codexCLIModel = text(.summaryCodexCLIModel, in: root)?.trimmed
+        settings.codexCLIEffort = optionalEffort(.summaryCodexCLIEffort, allowed: codexEffortLevels, in: root)
         settings.ollamaModel = string(.summaryOllamaModel, in: root)
         settings.openAIModel = string(.summaryOpenAIModel, in: root)
         settings.openAIBaseURL = string(.summaryOpenAIBaseURL, in: root).trimmed
@@ -572,6 +585,16 @@ enum Config {
         settings.ollamaConfigured = text(.summaryOllamaModel, in: root) != nil
             || text(.summaryOllamaBaseURL, in: root) != nil
         return settings
+    }
+
+    private static func optionalEffort(
+        _ key: Key, allowed: Set<String>, in root: [String: Any]?
+    ) -> String? {
+        guard let raw = text(key, in: root)?.trimmed.lowercased(),
+              raw != "default",
+              allowed.contains(raw)
+        else { return nil }
+        return raw
     }
 
     /// The OpenAI key — for OpenAI's own API, which is where the

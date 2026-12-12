@@ -89,7 +89,10 @@ enum SpeakerNamer {
             return finish(resolved, transcript: transcript, dir: dir, log: log)
         }
         let backends = LLMBackend.available(
-            preference: route.preference, anthropicModel: route.anthropicModel
+            preference: route.preference,
+            anthropicModel: route.anthropicModel,
+            claudeCLIModel: route.claudeCLIModel,
+            codexCLIModel: route.codexCLIModel
         )
         if backends.isEmpty {
             log("naming — \(route.preference) is not available on this Mac")

@@ -150,6 +150,11 @@ struct MeetingEgressTests {
         ])
         #expect(Array(LLMBackend.claudeArguments(system: "x", model: "claude-sonnet-5").suffix(2))
             == ["--model", "claude-sonnet-5"])
+        #expect(Array(LLMBackend.claudeArguments(system: "x", model: nil, effort: "high").suffix(2))
+            == ["--effort", "high"])
+        #expect(Array(LLMBackend.claudeArguments(
+            system: "x", model: "claude-sonnet-5", effort: "max"
+        ).suffix(4)) == ["--model", "claude-sonnet-5", "--effort", "max"])
     }
 
     @Test("Codex keeps its own model, runs read-only and leaves no session behind")
@@ -163,6 +168,57 @@ struct MeetingEgressTests {
             "--output-last-message", "/tmp/answer.txt",
             "-",
         ])
+        #expect(LLMBackend.codexArguments(
+            output: output, model: "gpt-5.4", effort: "xhigh", mcpServers: []
+        ) == [
+            "exec",
+            "--skip-git-repo-check",
+            "--sandbox", "read-only",
+            "--ephemeral",
+            "--model", "gpt-5.4",
+            "-c", #"model_reasoning_effort="xhigh""#,
+            "--output-last-message", "/tmp/answer.txt",
+            "-",
+        ])
+    }
+
+    @Test("CLI model and effort overrides stay separate from API models while keeping legacy summary.model fallback")
+    func cliModelsAndEffortsAreIndependent() {
+        let legacy = Self.route(.summary, summary: ["model": "claude-sonnet-5"])
+        #expect(legacy?.anthropicModel == "claude-sonnet-5")
+        #expect(legacy?.claudeCLIModel == "claude-sonnet-5")
+        #expect(legacy?.codexCLIModel == nil)
+
+        let split = Self.route(.summary, summary: [
+            "model": "claude-opus-5",
+            "claude_cli_model": "claude-sonnet-5",
+            "codex_cli_model": "gpt-5.4",
+        ])
+        #expect(split?.anthropicModel == "claude-opus-5")
+        #expect(split?.claudeCLIModel == "claude-sonnet-5")
+        #expect(split?.codexCLIModel == "gpt-5.4")
+
+        // Speaker naming's own model overrides both CLIs as well.
+        let naming = Self.route(
+            .speakerNames,
+            summary: ["claude_cli_model": "claude-sonnet-5", "codex_cli_model": "gpt-5.4"],
+            names: ["model": "claude-haiku-5"])
+        #expect(naming?.claudeCLIModel == "claude-haiku-5")
+        #expect(naming?.codexCLIModel == "claude-haiku-5")
+
+        let efforts = Config.summary(in: ["summary": [
+            "claude_cli_effort": "medium",
+            "codex_cli_effort": "high",
+        ]])
+        #expect(efforts.claudeCLIEffort == "medium")
+        #expect(efforts.codexCLIEffort == "high")
+
+        let defaults = Config.summary(in: ["summary": [
+            "claude_cli_effort": "default",
+            "codex_cli_effort": "invalid-value",
+        ]])
+        #expect(defaults.claudeCLIEffort == nil)
+        #expect(defaults.codexCLIEffort == nil)
     }
 
     /// The read-only sandbox does not reach an MCP server's tools, which run

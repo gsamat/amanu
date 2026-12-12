@@ -30,12 +30,15 @@ enum MeetingEgress {
     }
 
     /// Where one pass may go: a preference in `LLMBackend`'s vocabulary, and
-    /// the Anthropic model to ask when one has been chosen by hand.
+    /// any per-backend model overrides chosen by hand.
     struct Route: Equatable, Sendable {
         let preference: String
-        /// nil when nobody chose one: the API then uses the summary's default
-        /// and the `claude` CLI whatever Claude Code is set to.
+        /// nil when nobody chose one: the Anthropic API uses the summary's default.
         let anthropicModel: String?
+        /// nil when nobody chose one: the `claude` CLI uses Claude Code's own default.
+        let claudeCLIModel: String?
+        /// nil when nobody chose one: `codex exec` uses Codex's own configured model.
+        let codexCLIModel: String?
     }
 
     /// The route for one pass under the current config, or nil when the
@@ -49,8 +52,13 @@ enum MeetingEgress {
         summary: Config.SummarySettings,
         names: Config.SpeakerNamesSettings
     ) -> Route? {
+        let summaryClaudeCLIModel = summary.claudeCLIModel ?? summary.configuredModel
         let summaryRoute = summary.enabled && summary.backend != "none"
-            ? Route(preference: summary.backend, anthropicModel: summary.configuredModel)
+            ? Route(
+                preference: summary.backend,
+                anthropicModel: summary.configuredModel,
+                claudeCLIModel: summaryClaudeCLIModel,
+                codexCLIModel: summary.codexCLIModel)
             : nil
         switch purpose {
         case .summary:
@@ -61,12 +69,16 @@ enum MeetingEgress {
                 guard own != "none" else { return nil }
                 return Route(
                     preference: own,
-                    anthropicModel: names.model ?? summary.configuredModel)
+                    anthropicModel: names.model ?? summary.configuredModel,
+                    claudeCLIModel: names.model ?? summaryClaudeCLIModel,
+                    codexCLIModel: names.model ?? summary.codexCLIModel)
             }
             guard let summaryRoute else { return nil }
             return Route(
                 preference: summaryRoute.preference,
-                anthropicModel: names.model ?? summaryRoute.anthropicModel)
+                anthropicModel: names.model ?? summaryRoute.anthropicModel,
+                claudeCLIModel: names.model ?? summaryRoute.claudeCLIModel,
+                codexCLIModel: names.model ?? summaryRoute.codexCLIModel)
         }
     }
 
@@ -74,7 +86,10 @@ enum MeetingEgress {
     static func backends(for purpose: Purpose) -> [LLMBackend] {
         guard let route = route(for: purpose) else { return [] }
         return LLMBackend.available(
-            preference: route.preference, anthropicModel: route.anthropicModel)
+            preference: route.preference,
+            anthropicModel: route.anthropicModel,
+            claudeCLIModel: route.claudeCLIModel,
+            codexCLIModel: route.codexCLIModel)
     }
 
     /// A short digest of everything that decides how one pass would go if it
@@ -92,10 +107,26 @@ enum MeetingEgress {
     static func fingerprint(for purpose: Purpose) -> String? {
         guard let route = route(for: purpose) else { return nil }
         let summary = Config.summary()
-        var parts = [purpose.rawValue, route.preference, route.anthropicModel ?? "-"]
+        var parts = [
+            purpose.rawValue,
+            route.preference,
+            route.anthropicModel ?? "-",
+            route.claudeCLIModel ?? "-",
+            route.codexCLIModel ?? "-",
+            summary.claudeCLIEffort ?? "-",
+            summary.codexCLIEffort ?? "-",
+        ]
         parts += LLMBackend.available(
-            preference: route.preference, anthropicModel: route.anthropicModel
-        ).map { "\($0.name)=\($0.model ?? "-")" }
+            preference: route.preference,
+            anthropicModel: route.anthropicModel,
+            claudeCLIModel: route.claudeCLIModel,
+            codexCLIModel: route.codexCLIModel
+        ).map { backend in
+            if let effort = backend.reasoningEffort {
+                return "\(backend.name)=\(backend.model ?? "-")/\(effort)"
+            }
+            return "\(backend.name)=\(backend.model ?? "-")"
+        }
         parts += [summary.openAIBaseURL, summary.ollamaBaseURL]
         parts += [Config.anthropicKey(), Credentials.summaryOpenAIKey()].map { key in
             key.map { digest($0) } ?? "-"

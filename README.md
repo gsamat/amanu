@@ -86,9 +86,12 @@ Settings can detect their standalone tools and supported desktop-bundled
 CLIs, including Claude Desktop from the Microsoft Store. A desktop app being
 signed in does not always sign its CLI in; use the Sign in control in Settings.
 
-On macOS 0.6.1, Codex uses its own configured model; `summary.openai_model`
-applies only to the OpenAI API. The Windows model-setting behavior is
-described below.
+On macOS, Claude Code and Codex use their own configured model and reasoning
+effort by default; optional overrides live under **Settings → Advanced**
+(`summary.claude_cli_model`, `summary.claude_cli_effort`,
+`summary.codex_cli_model`, `summary.codex_cli_effort`), while
+`summary.openai_model` applies only to the OpenAI API. The Windows model-setting
+behavior is described below.
 
 There is no Amanu account and no hosted meeting library. No meeting content
 leaves your computer when all transcription, summary, and speaker-naming
@@ -451,7 +454,7 @@ only explicit decisions (including a chosen language mode). A compact example:
   recording that could not be transcribed does not run it.
 - `transcription.*` covers `enabled`, `engine`, `cloud`, `local_engine`, `model`, `language`, and `local_diarization`.
   `local_engine` is `parakeet` by default on Apple Silicon (or `whisper` on Intel), `whisper`, or `gigaam`; Whisper
-  downloads about 550 MB once. GigaAM v3 downloads about 260 MB and runs
+  downloads about 550 MB once. GigaAM v4 downloads about 255 MB and runs
   locally through Handy's `transcribe.cpp` Metal/CPU runtime. It is Russian-only;
   Amanu splits long recordings into 20-second pieces to stay inside its trained
   utterance window. `local_diarization` (off by default, Apple Silicon only)
@@ -507,8 +510,9 @@ only explicit decisions (including a chosen language mode). A compact example:
   the transcript wherever `summary.backend` does, and to no model when
   summaries are off, unless `speaker_names.backend` names a backend of its own.
 - `summary.*` covers `enabled`, `backend`, `language`, `model`,
-  `openai_model`, `openai_base_url`, `ollama_model`, `ollama_base_url`,
-  `template`, `api_key_path`, `openai_api_key_path`, and
+  `claude_cli_model`, `claude_cli_effort`, `codex_cli_model`,
+  `codex_cli_effort`, `openai_model`, `openai_base_url`, `ollama_model`,
+  `ollama_base_url`, `template`, `api_key_path`, `openai_api_key_path`, and
   `openai_compatible_api_key_path`. The two Base URLs
   allow OpenAI-compatible servers and a non-default Ollama host; only a
   loopback Ollama URL keeps the transcript on your computer, and any other host

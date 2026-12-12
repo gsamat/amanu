@@ -16,6 +16,9 @@ struct LLMBackend: Sendable {
     /// Exact local/configured model used for the call. It stays local;
     /// analytics allow-lists it before sending anything.
     let model: String?
+    /// Optional reasoning effort passed to CLI backends (`--effort` /
+    /// `model_reasoning_effort`). Included in `MeetingEgress.fingerprint`.
+    var reasoningEffort: String? = nil
     /// How many characters of prompt this backend can be trusted to read
     /// whole, when that is fewer than the callers' own default. Callers cut
     /// or split a transcript to fit rather than letting the backend drop the
@@ -59,6 +62,8 @@ struct LLMBackend: Sendable {
     static func available(
         preference: String = "auto",
         anthropicModel: String? = nil,
+        claudeCLIModel: String? = nil,
+        codexCLIModel: String? = nil,
         openAIModel overriddenOpenAIModel: String? = nil
     ) -> [LLMBackend] {
         // Whatever the home says instead — nothing at all, in a test that has
@@ -66,16 +71,21 @@ struct LLMBackend: Sendable {
         if let supplied = Home.current.languageModels { return supplied(preference) }
         let settings = Config.summary()
         let openAIModelID = overriddenOpenAIModel ?? settings.openAIModel
+        let effectiveClaudeCLIModel = claudeCLIModel ?? anthropicModel
+            ?? settings.claudeCLIModel ?? settings.configuredModel
+        let effectiveCodexCLIModel = codexCLIModel ?? settings.codexCLIModel
 
         var candidates: [LLMBackend] = []
         if let claude = cliPath("claude") {
-            candidates.append(claudeCLI(path: claude, model: anthropicModel))
+            candidates.append(claudeCLI(
+                path: claude, model: effectiveClaudeCLIModel, effort: settings.claudeCLIEffort))
         }
         if let key = Config.anthropicKey() {
             candidates.append(anthropic(key: key, model: anthropicModel ?? settings.model))
         }
         if let codex = cliPath("codex") {
-            candidates.append(codexCLI(path: codex))
+            candidates.append(codexCLI(
+                path: codex, model: effectiveCodexCLIModel, effort: settings.codexCLIEffort))
         }
         // Not simply the OpenAI key: an OpenAI-compatible endpoint has a key
         // of its own — see `Credentials.summaryOpenAIKey`.
@@ -111,11 +121,11 @@ struct LLMBackend: Sendable {
 
     // MARK: - Anthropic
 
-    private static func claudeCLI(path: String, model: String?) -> LLMBackend {
-        LLMBackend(name: "claude-cli", model: model) { system, prompt in
+    private static func claudeCLI(path: String, model: String?, effort: String?) -> LLMBackend {
+        LLMBackend(name: "claude-cli", model: model, reasoningEffort: effort) { system, prompt in
             try await run(
                 executable: path,
-                arguments: claudeArguments(system: system, model: model),
+                arguments: claudeArguments(system: system, model: model, effort: effort),
                 input: prompt,
                 timeout: 1800
             )
@@ -146,7 +156,9 @@ struct LLMBackend: Sendable {
     /// Subscription sign-in still works, which is why this is not `--bare`:
     /// that mode reads only `ANTHROPIC_API_KEY`, and the CLI is first in the
     /// chain precisely because it bills a subscription.
-    static func claudeArguments(system: String, model: String?) -> [String] {
+    static func claudeArguments(
+        system: String, model: String?, effort: String? = nil
+    ) -> [String] {
         var arguments = [
             "--print",
             "--system-prompt", system,
@@ -159,6 +171,7 @@ struct LLMBackend: Sendable {
             "--no-session-persistence",
         ]
         if let model { arguments += ["--model", model] }
+        if let effort { arguments += ["--effort", effort] }
         return arguments
     }
 
@@ -197,17 +210,17 @@ struct LLMBackend: Sendable {
     /// `codex exec` prints a running trace to stdout, so the answer is read
     /// from the file it writes with `--output-last-message` rather than
     /// scraped out of the log.
-    private static func codexCLI(path: String) -> LLMBackend {
-        // The CLI resolves its model from its own config or default. We do
-        // not know that model here and must not report the API's model as it.
-        LLMBackend(name: "codex-cli", model: nil) { system, prompt in
+    private static func codexCLI(path: String, model: String?, effort: String?) -> LLMBackend {
+        // When `model` is nil, the CLI resolves its model from its own config
+        // or default; we never report the OpenAI API's model in its place.
+        LLMBackend(name: "codex-cli", model: model, reasoningEffort: effort) { system, prompt in
             let output = FileManager.default.temporaryDirectory
                 .appendingPathComponent("amanu-codex-\(UUID().uuidString).txt")
             defer { try? FileManager.default.removeItem(at: output) }
 
             _ = try await run(
                 executable: path,
-                arguments: codexArguments(output: output),
+                arguments: codexArguments(output: output, model: model, effort: effort),
                 input: "\(system)\n\n\(prompt)",
                 timeout: 1800
             )
@@ -241,7 +254,10 @@ struct LLMBackend: Sendable {
     /// `mcpServers` is nil when the file defines servers that could not be
     /// told apart, which is answered the same way.
     static func codexArguments(
-        output: URL, mcpServers: [String]? = codexMCPServers()
+        output: URL,
+        model: String? = nil,
+        effort: String? = nil,
+        mcpServers: [String]? = codexMCPServers()
     ) -> [String] {
         var arguments = [
             "exec",
@@ -255,6 +271,10 @@ struct LLMBackend: Sendable {
             }
         } else {
             arguments.append("--ignore-user-config")
+        }
+        if let model { arguments += ["--model", model] }
+        if let effort, isBareTOMLKey(effort) {
+            arguments += ["-c", "model_reasoning_effort=\"\(effort)\""]
         }
         arguments += [
             "--output-last-message", output.path,

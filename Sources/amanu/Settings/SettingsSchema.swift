@@ -396,15 +396,45 @@ enum SettingsSchema {
             Entry(["summary", "model"],
                   localised("Anthropic model", "Модель Anthropic"),
                   localised(
-                      "Used on the API path, and by the claude CLI once it is set here; left empty, the CLI uses whatever model Claude Code is set to.",
-                      "Для пути через API, а если задана здесь, то и для claude CLI; пусто — CLI берёт "
-                          + "ту модель, на которую настроен Claude Code."),
+                      "Used on the Anthropic API path, and as fallback for the claude CLI when Claude Code CLI model is empty.",
+                      "Для пути через Anthropic API, а также как запасной вариант для claude CLI, если "
+                          + "отдельная модель Claude Code CLI не задана."),
                   .text, default: "claude-opus-5"),
+            Entry(["summary", "claude_cli_model"],
+                  localised("Claude Code CLI model", "Модель Claude Code CLI"),
+                  localised(
+                      "Optional model override passed to claude --model. Empty lets Claude Code use its own default (or summary.model if set).",
+                      "Необязательная модель для claude --model. Пусто — Claude Code использует свою "
+                          + "модель по умолчанию (или summary.model, если она задана)."),
+                  .text, describedAs: localised("Claude Code's own default", "выбор самого Claude Code")),
+            Entry(["summary", "claude_cli_effort"],
+                  localised("Claude Code reasoning effort", "Глубина рассуждений Claude Code"),
+                  localised(
+                      "Optional --effort level for Claude Code. default omits the flag; available levels depend on the model and CLI version.",
+                      "Необязательный уровень --effort для Claude Code. default не передаёт флаг; "
+                          + "доступные уровни зависят от модели и версии CLI."),
+                  .choice(["default", "low", "medium", "high", "xhigh", "max"]),
+                  default: "default"),
+            Entry(["summary", "codex_cli_model"],
+                  localised("Codex CLI model", "Модель Codex CLI"),
+                  localised(
+                      "Optional model override passed to codex exec --model. Empty lets Codex use its own configured model.",
+                      "Необязательная модель для codex exec --model. Пусто — Codex использует модель "
+                          + "из собственных настроек."),
+                  .text, describedAs: localised("Codex's own default", "выбор самого Codex")),
+            Entry(["summary", "codex_cli_effort"],
+                  localised("Codex reasoning effort", "Глубина рассуждений Codex"),
+                  localised(
+                      "Optional model_reasoning_effort override for Codex. default omits the flag; available levels depend on the model and CLI version.",
+                      "Необязательный уровень model_reasoning_effort для Codex. default не передаёт флаг; "
+                          + "доступные уровни зависят от модели и версии CLI."),
+                  .choice(["default", "minimal", "low", "medium", "high", "xhigh"]),
+                  default: "default"),
             Entry(["summary", "openai_model"],
                   localised("OpenAI API model", "Модель OpenAI API"),
                   localised(
-                      "Used by the OpenAI API. Codex uses its own configured model.",
-                      "Для OpenAI API. Codex использует модель из собственных настроек."),
+                      "Used by the OpenAI API. Codex uses Codex CLI model or its own configured model.",
+                      "Для OpenAI API. Codex использует модель Codex CLI или собственные настройки."),
                   .text, default: "gpt-5"),
             Entry(["summary", "openai_base_url"],
                   localised("OpenAI-compatible Base URL", "Base URL OpenAI-compatible API"),
