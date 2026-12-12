@@ -424,9 +424,9 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             ("whisper", "Whisper large-v3-turbo", localised(
                 "Best multilingual accuracy · about 550 MB",
                 "Лучшая точность на разных языках · около 550 МБ")),
-            ("gigaam", "GigaAM v3", localised(
-                "Alternative for Russian · about 260 MB",
-                "Альтернатива для русского · около 260 МБ")),
+            ("gigaam", "GigaAM v4", localised(
+                "Alternative for Russian · about 255 MB",
+                "Альтернатива для русского · около 255 МБ")),
         ]
         let localCards = localChoices.map { id, title, detail in
             let download = SetupLayout.actionButton(
@@ -1344,17 +1344,45 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
 
     private func downloadGigaAMIfNeeded() {
         guard gigaAMModelStore.bytesOnDisk == 0, gigaAMDownloadTask == nil else { return }
-        let asset = "gigaam-v3-e2e-ctc-q8_0"
+        gigaAMDownloadTask = startVerifiedDownload(
+            engine: "gigaam",
+            asset: GigaAMModelStore.defaultManifest.id,
+            download: { [gigaAMModelStore] progress in
+                _ = try await gigaAMModelStore.download(progress: progress)
+            },
+            clearTask: { [weak self] in self?.gigaAMDownloadTask = nil })
+        refresh()
+    }
+
+    private func downloadWhisperIfNeeded() {
+        guard whisperModelStore.bytesOnDisk == 0, whisperDownloadTask == nil else { return }
+        whisperDownloadTask = startVerifiedDownload(
+            engine: "whisper",
+            asset: WhisperModelStore.defaultManifest.id,
+            download: { [whisperModelStore] progress in
+                _ = try await whisperModelStore.download(progress: progress)
+            },
+            clearTask: { [weak self] in self?.whisperDownloadTask = nil })
+        refresh()
+    }
+
+    private func startVerifiedDownload(
+        engine: String,
+        asset: String,
+        download: @escaping @Sendable (@escaping VerifiedModelStore.ProgressHandler) async throws -> Void,
+        clearTask: @escaping @MainActor () -> Void
+    ) -> Task<Void, Never> {
+        let mb = localModelMegabytes(engine)
         Analytics.track(.modelDownloadStarted, [.asset: .text(asset)])
         parakeetBar.minValue = 0
         parakeetBar.maxValue = 1
         parakeetBar.doubleValue = 0
         parakeetBar.isHidden = false
         parakeetStatus.isHidden = false
-        gigaAMDownloadTask = Task { [weak self, gigaAMModelStore] in
+        return Task { [weak self] in
             var downloadError: Error?
             do {
-                _ = try await gigaAMModelStore.download { [weak self] update in
+                try await download { [weak self] update in
                     Task { @MainActor in
                         guard let self else { return }
                         self.parakeetBar.isHidden = false
@@ -1362,22 +1390,22 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
                             self.parakeetBar.isIndeterminate = false
                             self.parakeetBar.doubleValue = fraction
                             self.parakeetStatus.stringValue = localised(
-                                "downloading · \(Int(fraction * 100))% of about 260 MB",
-                                "скачивание · \(Int(fraction * 100))% из примерно 260 МБ")
-                            self.localEngineCards.card("gigaam")?.report(self.parakeetStatus.stringValue)
+                                "downloading · \(Int(fraction * 100))% of about \(mb) MB",
+                                "скачивание · \(Int(fraction * 100))% из примерно \(mb) МБ")
                         } else {
                             self.parakeetBar.isIndeterminate = true
                             self.parakeetBar.startAnimation(nil)
                             self.parakeetStatus.stringValue = localised(
-                                "downloading · about 260 MB",
-                                "скачивание · около 260 МБ")
-                            self.localEngineCards.card("gigaam")?.report(self.parakeetStatus.stringValue)
+                                "downloading · about \(mb) MB",
+                                "скачивание · около \(mb) МБ")
                         }
+                        self.localEngineCards.card(engine)?.report(self.parakeetStatus.stringValue)
                     }
                 }
                 Analytics.track(.modelDownloadFinished, [.asset: .text(asset)])
             } catch is CancellationError {
-                // The chosen engine remains selected and can resume next time.
+                // Closing setup pauses an optional download without turning
+                // the chosen engine back into another one.
             } catch {
                 Analytics.track(.modelDownloadFailed, [
                     .asset: .text(asset),
@@ -1387,77 +1415,15 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             }
             guard let self else { return }
             if let downloadError {
-                self.localDownloadErrors["gigaam"] =
+                self.localDownloadErrors[engine] =
                     localised("download failed: ", "не удалось скачать: ") + "\(downloadError)"
             }
             self.parakeetBar.stopAnimation(nil)
             self.parakeetBar.isIndeterminate = false
             self.parakeetBar.isHidden = true
-            self.gigaAMDownloadTask = nil
+            clearTask()
             self.refresh()
         }
-        refresh()
-    }
-
-    private func downloadWhisperIfNeeded() {
-        guard whisperModelStore.bytesOnDisk == 0, whisperDownloadTask == nil else { return }
-        Analytics.track(.modelDownloadStarted, [.asset: .text("whisper-large-v3-turbo-q5_0")])
-        parakeetBar.minValue = 0
-        parakeetBar.maxValue = 1
-        parakeetBar.doubleValue = 0
-        parakeetBar.isHidden = false
-        parakeetStatus.isHidden = false
-        whisperDownloadTask = Task { [weak self, whisperModelStore] in
-            var downloadError: Error?
-            do {
-                _ = try await whisperModelStore.download { [weak self] update in
-                    Task { @MainActor in
-                        guard let self else { return }
-                        self.parakeetBar.isHidden = false
-                        if let fraction = update.fraction {
-                            self.parakeetBar.isIndeterminate = false
-                            self.parakeetBar.doubleValue = fraction
-                            self.parakeetStatus.stringValue = localised(
-                                "downloading · \(Int(fraction * 100))% of about 550 MB",
-                                "скачивание · \(Int(fraction * 100))% из примерно 550 МБ")
-                            self.localEngineCards.card("whisper")?.report(
-                                self.parakeetStatus.stringValue)
-                        } else {
-                            self.parakeetBar.isIndeterminate = true
-                            self.parakeetBar.startAnimation(nil)
-                            self.parakeetStatus.stringValue = localised(
-                                "downloading · about 550 MB",
-                                "скачивание · около 550 МБ")
-                            self.localEngineCards.card("whisper")?.report(
-                                self.parakeetStatus.stringValue)
-                        }
-                    }
-                }
-                Analytics.track(.modelDownloadFinished, [
-                    .asset: .text("whisper-large-v3-turbo-q5_0"),
-                ])
-            } catch is CancellationError {
-                // Closing setup pauses an optional download without turning
-                // the chosen engine back into another one.
-            } catch {
-                Analytics.track(.modelDownloadFailed, [
-                    .asset: .text("whisper-large-v3-turbo-q5_0"),
-                    .reason: .text(Analytics.reason(for: error).rawValue),
-                ])
-                downloadError = error
-            }
-            guard let self else { return }
-            if let downloadError {
-                self.localDownloadErrors["whisper"] =
-                    localised("download failed: ", "не удалось скачать: ") + "\(downloadError)"
-            }
-            self.parakeetBar.stopAnimation(nil)
-            self.parakeetBar.isIndeterminate = false
-            self.parakeetBar.isHidden = true
-            self.whisperDownloadTask = nil
-            self.refresh()
-        }
-        refresh()
     }
 
     private func downloadParakeetIfNeeded() {
@@ -2147,7 +2113,7 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     private func localModelMegabytes(_ id: String) -> Int {
         switch id {
         case "whisper": 550
-        case "gigaam": 260
+        case "gigaam": 255
         default: Self.parakeetMegabytes
         }
     }

@@ -62,7 +62,7 @@ struct ModelStorageTests {
         // because its row is where a person reads that it isn't here.
         let empty = storage.all(configured: .v3)
         #expect(empty.map(\.name) == [
-            "parakeet v3", "Whisper large-v3-turbo", "GigaAM v3", "NVIDIA nemotron",
+            "parakeet v3", "Whisper large-v3-turbo", "GigaAM v4", "NVIDIA nemotron",
         ])
         #expect(empty.allSatisfy { !$0.isDownloaded })
         #expect(storage.total(empty) == 0)
@@ -73,7 +73,7 @@ struct ModelStorageTests {
         _ = try Self.directory(root, "parakeet-v3", files: 4)
         let both = storage.all(configured: .v3)
         #expect(both.map(\.name) == [
-            "parakeet v3", "parakeet v2", "Whisper large-v3-turbo", "GigaAM v3",
+            "parakeet v3", "parakeet v2", "Whisper large-v3-turbo", "GigaAM v4",
             "NVIDIA nemotron",
         ])
         #expect(storage.total(both) == 6 * 1024)

@@ -36,12 +36,13 @@ let package = Package(
             url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5130/whisper-b5130-xcframework.zip",
             checksum: "033a43b0174e8cf9b366f72e4a428cdcf126f93ad1c87d3fa119a96bed6f231a"
         ),
-        // Handy's native ggml runtime. It supports GigaAM-v3 GGUF models on
-        // Metal and CPU without embedding Python, PyTorch or ONNX Runtime.
+        // Handy's native ggml runtime. It supports GigaAM-v4 (Zapformer) GGUF
+        // models and native long-form chunking on Metal and CPU without
+        // embedding Python, PyTorch or ONNX Runtime.
         .binaryTarget(
             name: "TranscribeCppFramework",
-            url: "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.2.0/TranscribeCpp.xcframework.zip",
-            checksum: "5fffd4557d561ab6e45edd2445978682a513c1cd030c5a330c8519c5b27b64d9"
+            url: "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/TranscribeCpp.xcframework.zip",
+            checksum: "f28118bb9223a5165319fff039af5ba0c8d645b55840ea9644c7d9ca88363ccd"
         ),
         // Objective-C only because Swift cannot catch an NSException; see
         // AmanuObjC.h.

@@ -44,6 +44,23 @@ struct GigaAMModelStoreTests {
             atPath: directory.appendingPathComponent(manifest.fileName).path))
     }
 
+    @Test("Installing v4 cleans up leftover GigaAM v3 weights in the same folder")
+    func legacyV3RemovedOnInstall() async throws {
+        let directory = temporaryDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let legacy = directory.appendingPathComponent(GigaAMModelStore.legacyFileNames[0])
+        try Data("old v3".utf8).write(to: legacy)
+        let manifest = fixtureManifest(sha256: sha256)
+        let payload = payload
+        let store = GigaAMModelStore(directory: directory, manifest: manifest) {
+            _, partial, _ in try payload.write(to: partial)
+        }
+
+        _ = try await store.download()
+
+        #expect(!FileManager.default.fileExists(atPath: legacy.path))
+    }
+
     private func fixtureManifest(sha256: String) -> GigaAMModelStore.Manifest {
         .init(
             id: "fixture",

@@ -119,7 +119,7 @@ struct ModelStorage {
     func gigaAMModel() -> Model {
         Model(
             kind: .gigaAM,
-            name: "GigaAM v3",
+            name: "GigaAM v4",
             directory: gigaAM.directory,
             bytes: gigaAM.bytesOnDisk,
             advertisedBytes: Int(GigaAMModelStore.advertisedDownloadBytes))

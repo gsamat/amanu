@@ -790,7 +790,7 @@ struct SetupTests {
             $0.contains("Best multilingual accuracy") && $0.contains("550 MB")
         })
         #expect(copy(gigaAM).contains {
-            $0.contains("Alternative for Russian") && $0.contains("260 MB")
+            $0.contains("Alternative for Russian") && $0.contains("255 MB")
         })
         for id in ["parakeet", "whisper", "gigaam"] {
             let card = try #require(cards.first { $0.id == id })

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The revision-pinned GigaAM-v3 model consumed by transcribe.cpp.
+/// The revision-pinned GigaAM-v4 model consumed by transcribe.cpp.
 /// Downloading, verifying and sharing it is `VerifiedModelStore`'s job.
 struct GigaAMModelStore: Sendable {
     typealias Manifest = VerifiedModelStore.Manifest
@@ -9,17 +9,22 @@ struct GigaAMModelStore: Sendable {
     typealias ProgressHandler = VerifiedModelStore.ProgressHandler
     typealias Downloader = VerifiedModelStore.Downloader
 
-    // Handy defaults to Q8_0. It keeps the CTC decoder fast while preserving
-    // punctuation and Cyrillic casing, and is still only 259.5 MiB.
+    /// Previous GigaAM-v3 weight file left on disk by older releases. Removed
+    /// once v4 is installed (or when the user deletes GigaAM) so upgrades do
+    /// not strand 260 MiB in Application Support.
+    static let legacyFileNames = ["gigaam-v3-e2e-ctc-Q8_0.gguf"]
+
+    // Q8_0 keeps the Zapformer + RNNT decoder fast while preserving
+    // punctuation and Cyrillic casing at 243.3 MiB.
     static let defaultManifest = Manifest(
-        id: "gigaam-v3-e2e-ctc-q8_0",
-        fileName: "gigaam-v3-e2e-ctc-Q8_0.gguf",
-        revision: "075dff81f843cf23d22b4ce943ffdc4dd8650cd7",
+        id: "gigaam-v4-e2e-rnnt-q8_0",
+        fileName: "gigaam-v4-e2e-rnnt-Q8_0.gguf",
+        revision: "442d9ac7b0e71f6db48ad8021600a51bf48509c8",
         downloadURL: URL(string:
-            "https://huggingface.co/handy-computer/gigaam-v3-e2e-ctc-gguf/resolve/075dff81f843cf23d22b4ce943ffdc4dd8650cd7/gigaam-v3-e2e-ctc-Q8_0.gguf?download=true"
+            "https://huggingface.co/handy-computer/gigaam-v4-e2e-rnnt-gguf/resolve/442d9ac7b0e71f6db48ad8021600a51bf48509c8/gigaam-v4-e2e-rnnt-Q8_0.gguf?download=true"
         )!,
-        expectedBytes: 272_151_136,
-        sha256: "9ccce4750dc813a493d96ca15ee251712bedec15ac9a02fa3d2bd732f08ae5eb")
+        expectedBytes: 255_076_352,
+        sha256: "debd6179b9948beba5c60c0944285e577f732610dd50dee1233884e4b46e3e29")
 
     static let advertisedDownloadBytes: Int64 = defaultManifest.expectedBytes
 
@@ -41,8 +46,23 @@ struct GigaAMModelStore: Sendable {
     var bytesOnDisk: Int { store.bytesOnDisk }
 
     func download(progress: @escaping ProgressHandler = { _ in }) async throws -> URL {
-        try await store.download(progress: progress)
+        let installed = try await store.download(progress: progress)
+        removeLegacyFiles()
+        return installed
     }
 
-    func delete() throws { try store.delete() }
+    func delete() throws {
+        try store.delete()
+        removeLegacyFiles()
+    }
+
+    private func removeLegacyFiles() {
+        for legacy in Self.legacyFileNames where legacy != manifest.fileName {
+            let base = directory.appendingPathComponent(legacy)
+            for path in [base.path, base.path + ".partial", base.path + ".lock"]
+            where FileManager.default.fileExists(atPath: path) {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+        }
+    }
 }
