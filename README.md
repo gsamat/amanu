@@ -201,7 +201,7 @@ brew install --cask gsamat/tap/amanu
 ```
 
 Or download the disk image from the
-[macOS release](https://github.com/gsamat/amanu/releases/download/v0.6.6/amanu-v0.6.6-macos-universal.dmg), drag
+[macOS release](https://github.com/gsamat/amanu/releases/download/v0.6.7/amanu-v0.6.7-macos-universal.dmg), drag
 `Amanu.app` to Applications, and open it. The first-run setup requests
 microphone, system-audio, and optional calendar access, then asks how meetings
 should be transcribed and summarized.
