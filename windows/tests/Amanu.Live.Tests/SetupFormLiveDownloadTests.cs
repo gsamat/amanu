@@ -46,7 +46,7 @@ public sealed class SetupFormLiveDownloadTests
                 Assert.Equal(Visibility.Collapsed, liveBar.Visibility);
                 Assert.Equal(Visibility.Collapsed, localBar.Visibility);
 
-                onProgress.Invoke(form, [runtime, new DownloadProgress("Model nemotron-live", 150 * 1024 * 1024, 750 * 1024 * 1024)]);
+                onProgress.Invoke(form, [runtime, new DownloadProgress("Model nemotron-live", 150_000_000, 750_000_000)]);
                 window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
                 window.UpdateLayout();
 
@@ -55,6 +55,7 @@ public sealed class SetupFormLiveDownloadTests
                 Assert.True(liveBar.IsVisible, "Live download bar must be effectively visible inside the live-transcript section.");
                 Assert.Equal(20, liveBar.Value);
                 Assert.Contains("150", liveStatus.Text);
+                Assert.Contains("750", liveStatus.Text);
                 Assert.Equal(Visibility.Collapsed, localBar.Visibility);
             }
             catch (Exception exception) { failure = exception; }
