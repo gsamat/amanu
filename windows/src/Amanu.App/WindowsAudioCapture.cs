@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using Amanu.Core.Recording;
@@ -69,11 +70,10 @@ public sealed class WindowsAudioCapture : IAudioCapture, ILiveAudioSource
             var choices = selection();
             try
             {
-                await OpenAsync(mic, factory.Resolve(true, choices.Microphone)).ConfigureAwait(false);
+                await OpenAndStartMicrophoneAsync(session, choices.Microphone, cancellationToken).ConfigureAwait(false);
                 await OpenAsync(system, factory.Resolve(false, choices.Output)).ConfigureAwait(false);
-                mic.Writer = new TrackWriter(session.MicrophoneTrack, mic.Recorder!.WaveFormat, startedAt100ns);
                 system.Writer = new TrackWriter(session.SystemTrack, system.Recorder!.WaveFormat, startedAt100ns);
-                mic.Recorder.StartRecording(); system.Recorder.StartRecording();
+                system.Recorder.StartRecording();
                 running = true;
                 deviceEvents = Channel.CreateUnbounded<string>(new() { SingleReader = true });
                 var journal = deviceEvents;
@@ -95,6 +95,31 @@ public sealed class WindowsAudioCapture : IAudioCapture, ILiveAudioSource
         }
         finally { gate.Release(); }
     }, cancellationToken);
+
+    private const int AudclntENotInitialized = unchecked((int)0x88890001);
+
+    private async Task OpenAndStartMicrophoneAsync(SessionHandle session, string microphoneSelection, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await OpenAsync(mic, factory.Resolve(true, microphoneSelection)).ConfigureAwait(false);
+            mic.Writer = new TrackWriter(session.MicrophoneTrack, mic.Recorder!.WaveFormat, startedAt100ns);
+            mic.Recorder.StartRecording();
+        }
+        catch (COMException exception) when (exception.HResult == AudclntENotInitialized)
+        {
+            // Some WASAPI endpoints fail initial activation or startup with
+            // AUDCLNT_E_NOT_INITIALIZED. Dispose the broken client and reopen once;
+            // never reuse the failed client or retry permission errors.
+            await ReleaseRecorderAsync(mic).ConfigureAwait(false);
+            mic.Writer?.Dispose();
+            mic.Writer = null;
+            cancellationToken.ThrowIfCancellationRequested();
+            await OpenAsync(mic, factory.Resolve(true, microphoneSelection)).ConfigureAwait(false);
+            mic.Writer = new TrackWriter(session.MicrophoneTrack, mic.Recorder!.WaveFormat, startedAt100ns);
+            mic.Recorder.StartRecording();
+        }
+    }
 
     private async Task OpenAsync(Track track, string endpoint)
     {

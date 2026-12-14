@@ -307,22 +307,47 @@ public sealed class AssemblyAiTranscriptionEngine(
         {
             string source;
             string side;
+            int shift;
             if (audio.BothSides)
             {
-                AudioPreprocessor.CreateAlignedStereo16k(
-                    audio.Microphone!, audio.System!, audio.MicrophoneOffsetMs, audio.SystemOffsetMs, temporary);
-                source = temporary;
-                side = "*";
+                var micSilent = AudioPreprocessor.HoldsOnlySilence(audio.Microphone);
+                var systemSilent = AudioPreprocessor.HoldsOnlySilence(audio.System);
+                if (micSilent && systemSilent)
+                    return new TranscriptDocument("assemblyai", Model, DateTimeOffset.UtcNow, []);
+                if (micSilent)
+                {
+                    AudioPreprocessor.ConvertToMono16k(audio.System!, temporary);
+                    source = temporary;
+                    side = SpeakerLabels.Them;
+                    shift = audio.SystemOffsetMs;
+                }
+                else if (systemSilent)
+                {
+                    AudioPreprocessor.ConvertToMono16k(audio.Microphone!, temporary);
+                    source = temporary;
+                    side = SpeakerLabels.Me;
+                    shift = audio.MicrophoneOffsetMs;
+                }
+                else
+                {
+                    AudioPreprocessor.CreateAlignedStereo16k(
+                        audio.Microphone!, audio.System!, audio.MicrophoneOffsetMs, audio.SystemOffsetMs, temporary);
+                    source = temporary;
+                    side = "*";
+                    shift = Math.Min(audio.MicrophoneOffsetMs, audio.SystemOffsetMs);
+                }
             }
             else
             {
                 var only = audio.Only;
+                if (AudioPreprocessor.HoldsOnlySilence(only.Path))
+                    return new TranscriptDocument("assemblyai", Model, DateTimeOffset.UtcNow, []);
                 AudioPreprocessor.ConvertToMono16k(only.Path, temporary);
                 source = temporary;
                 side = only.Side;
+                shift = only.OffsetMs;
             }
             var multichannel = side == "*";
-            var shift = audio.BothSides ? Math.Min(audio.MicrophoneOffsetMs, audio.SystemOffsetMs) : audio.Only.OffsetMs;
             var cachePath = cache
                 ? ProviderCache.PathFor(audio.Directory, "assemblyai", "code-switching-v1", Model, string.Join('+', expectedLanguages),
                     multichannel ? "multichannel" : "mono", side, new FileInfo(source).Length.ToString())
@@ -349,10 +374,12 @@ public sealed class AssemblyAiTranscriptionEngine(
                     await AtomicFiles.WriteTextAsync(cachePath, result.GetRawText(), cancellationToken).ConfigureAwait(false);
                 File.Delete(Path.Combine(audio.Directory, ".assemblyai-job.json"));
             }
-            var segments = Segments(result, side);
+            var segments = SpeakerLabels.Assign(Segments(result, side));
+            if (multichannel || side == SpeakerLabels.Me)
+                segments = AudioPreprocessor.DropSilentMicSegments(segments, source, channel: multichannel ? 0 : -1);
             if (shift != 0)
                 segments = segments.Select(segment => segment with { StartMs = segment.StartMs + shift, EndMs = segment.EndMs + shift }).ToArray();
-            return new TranscriptDocument("assemblyai", Model, DateTimeOffset.UtcNow, SpeakerLabels.Assign(segments));
+            return new TranscriptDocument("assemblyai", Model, DateTimeOffset.UtcNow, segments);
         }
         finally
         {
@@ -633,6 +660,7 @@ public sealed class ElevenLabsTranscriptionEngine(HttpClient httpClient, string 
         var all = new List<TranscriptSegment>();
         foreach (var (path, side, offset) in tracks)
         {
+            if (AudioPreprocessor.HoldsOnlySilence(path)) continue;
             var temp = Path.Combine(audio.Directory, $".elevenlabs-{side}.wav");
             try
             {
@@ -662,7 +690,12 @@ public sealed class ElevenLabsTranscriptionEngine(HttpClient httpClient, string 
                     json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                     if (cachePath is not null) await AtomicFiles.WriteTextAsync(cachePath, json, cancellationToken).ConfigureAwait(false);
                 }
-                all.AddRange(Turns(json, side, offset));
+                var turns = Turns(json, side, 0).ToArray();
+                if (side == SpeakerLabels.Me)
+                    turns = AudioPreprocessor.DropSilentMicSegments(SpeakerLabels.Assign(turns), temp).ToArray();
+                if (offset != 0)
+                    turns = turns.Select(segment => segment with { StartMs = segment.StartMs + offset, EndMs = segment.EndMs + offset }).ToArray();
+                all.AddRange(turns);
             }
             finally
             {

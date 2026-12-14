@@ -181,6 +181,32 @@ public sealed class AudioDeviceCaptureTests
     }
 
     [Fact]
+    public async Task Uninitialized_microphone_start_retries_once_with_a_fresh_client()
+    {
+        using var files = new SessionFiles();
+        var factory = new TestEndpoints { FailFirstMicStartHResult = unchecked((int)0x88890001) };
+        await using var capture = new WindowsAudioCapture(() => new("", ""), factory);
+        await capture.StartAsync(files.Session, null, default);
+        Assert.True(capture.IsRunning);
+        Assert.Equal(3, factory.Recorders.Count);
+        Assert.True(factory.Recorders[0].Disposed);
+        Assert.False(factory.Recorders[1].Disposed);
+        Assert.False(factory.Recorders[2].Disposed);
+    }
+
+    [Fact]
+    public async Task Microphone_permission_error_is_not_retried()
+    {
+        using var files = new SessionFiles();
+        var factory = new TestEndpoints { FailFirstMicStartHResult = unchecked((int)0x80070005) };
+        await using var capture = new WindowsAudioCapture(() => new("", ""), factory);
+        var error = await Assert.ThrowsAsync<COMException>(() => capture.StartAsync(files.Session, null, default));
+        Assert.Equal(unchecked((int)0x80070005), error.HResult);
+        Assert.Single(factory.Recorders);
+        Assert.True(factory.Recorders[0].Disposed);
+    }
+
+    [Fact]
     public async Task Preview_creates_no_meeting_files_and_releases_its_recorder()
     {
         using var files = new SessionFiles(); var factory = new TestEndpoints();
@@ -213,6 +239,8 @@ internal sealed class TestEndpoints : IAudioEndpointFactory
     public HashSet<string> Missing { get; } = [];
     public List<TestRecorder> Recorders { get; } = [];
     public bool FailSystemStart { get; set; }
+    public int? FailFirstMicStartHResult { get; set; }
+    private bool failedFirstMic;
     public bool RejectProcess { get; set; }
     public string Resolve(bool microphone, string selection)
     {
@@ -223,13 +251,19 @@ internal sealed class TestEndpoints : IAudioEndpointFactory
     public Task<IAudioEndpointRecorder> CreateAsync(bool microphone, string endpoint, string? processFamily)
     {
         if (processFamily is not null && RejectProcess) throw new NotSupportedException("Process capture unavailable");
-        var recorder = new TestRecorder(endpoint, microphone, !microphone && FailSystemStart) { ProcessFamily = processFamily };
+        int? micComError = null;
+        if (microphone && FailFirstMicStartHResult is { } hr && !failedFirstMic)
+        {
+            failedFirstMic = true;
+            micComError = hr;
+        }
+        var recorder = new TestRecorder(endpoint, microphone, !microphone && FailSystemStart, micComError) { ProcessFamily = processFamily };
         Recorders.Add(recorder);
         return Task.FromResult<IAudioEndpointRecorder>(recorder);
     }
 }
 
-internal sealed class TestRecorder(string id, bool microphone, bool failStart) : IAudioEndpointRecorder
+internal sealed class TestRecorder(string id, bool microphone, bool failStart, int? failStartHResult = null) : IAudioEndpointRecorder
 {
     public string Id { get; } = id;
     public string? ProcessFamily { get; init; }
@@ -237,7 +271,11 @@ internal sealed class TestRecorder(string id, bool microphone, bool failStart) :
     public bool Disposed { get; private set; }
     public event CaptureDataAvailableHandler? DataAvailable;
     public event EventHandler<StoppedEventArgs>? RecordingStopped;
-    public void StartRecording() { if (failStart) throw new InvalidOperationException("Start rejected"); }
+    public void StartRecording()
+    {
+        if (failStartHResult is { } hr) throw new COMException("Audio client error", hr);
+        if (failStart) throw new InvalidOperationException("Start rejected");
+    }
     public void StopRecording() => RecordingStopped?.Invoke(this, new(null));
     public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
     public void Fail() => RecordingStopped?.Invoke(this, new(new InvalidOperationException("Disconnected")));
