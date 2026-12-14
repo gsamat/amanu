@@ -25,28 +25,70 @@ enum AudioProcesses {
         guard #available(macOS 14.4, *), let objects = processObjectList() else { return nil }
         let ownPID = ProcessInfo.processInfo.processIdentifier
 
-        return objects.compactMap { object -> Process? in
-            guard let raw = uint32(object, kAudioProcessPropertyPID) else { return nil }
-            let pid = pid_t(bitPattern: raw)
-            guard pid != ownPID else { return nil }
-
-            let app = NSRunningApplication(processIdentifier: pid)
-            let bundleID = string(object, kAudioProcessPropertyBundleID)
-                ?? app?.bundleIdentifier
-                ?? ""
-            let name = app?.localizedName
-                ?? executableName(pid: pid)
-                ?? bundleID.split(separator: ".").last.map(String.init)
-                ?? ""
-            return Process(
-                object: object,
-                pid: pid,
-                bundleID: bundleID,
-                name: name,
-                runningInput: (uint32(object, kAudioProcessPropertyIsRunningInput) ?? 0) != 0,
-                runningOutput: (uint32(object, kAudioProcessPropertyIsRunningOutput) ?? 0) != 0
-            )
+        return objects.compactMap { object in
+            describe(object, ownPID: ownPID, knownRunningInput: nil, queryRunningOutput: true)
         }
+    }
+
+    /// Only audio processes currently holding an input stream, skipping our own.
+    ///
+    /// Auto-record polls this once a second while idle, so checking
+    /// `kAudioProcessPropertyIsRunningInput` first avoids per-process PID,
+    /// retained `CFString` bundle-id, `NSRunningApplication`, `proc_name`, and
+    /// output-state queries for every silent audio client on the system (#64).
+    static func runningInput() -> [Process]? {
+        guard #available(macOS 14.4, *), let objects = processObjectList() else { return nil }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        return collectRunningInput(
+            objects: objects,
+            isRunningInput: { (uint32($0, kAudioProcessPropertyIsRunningInput) ?? 0) != 0 },
+            describe: { describe($0, ownPID: ownPID, knownRunningInput: true, queryRunningOutput: false) }
+        )
+    }
+
+    /// Pure selection loop for `runningInput()`, exposed so tests can verify
+    /// that idle audio objects never trigger metadata or AppKit queries.
+    static func collectRunningInput(
+        objects: [AudioObjectID],
+        isRunningInput: (AudioObjectID) -> Bool,
+        describe: (AudioObjectID) -> Process?
+    ) -> [Process] {
+        objects.compactMap { object in
+            guard isRunningInput(object) else { return nil }
+            return describe(object)
+        }
+    }
+
+    private static func describe(
+        _ object: AudioObjectID,
+        ownPID: pid_t,
+        knownRunningInput: Bool?,
+        queryRunningOutput: Bool
+    ) -> Process? {
+        guard let raw = uint32(object, kAudioProcessPropertyPID) else { return nil }
+        let pid = pid_t(bitPattern: raw)
+        guard pid != ownPID else { return nil }
+
+        let app = NSRunningApplication(processIdentifier: pid)
+        let bundleID = string(object, kAudioProcessPropertyBundleID)
+            ?? app?.bundleIdentifier
+            ?? ""
+        let name = app?.localizedName
+            ?? executableName(pid: pid)
+            ?? bundleID.split(separator: ".").last.map(String.init)
+            ?? ""
+        let runningInput = knownRunningInput
+            ?? ((uint32(object, kAudioProcessPropertyIsRunningInput) ?? 0) != 0)
+        let runningOutput = queryRunningOutput
+            && ((uint32(object, kAudioProcessPropertyIsRunningOutput) ?? 0) != 0)
+        return Process(
+            object: object,
+            pid: pid,
+            bundleID: bundleID,
+            name: name,
+            runningInput: runningInput,
+            runningOutput: runningOutput
+        )
     }
 
     /// Every process belonging to one of these families.

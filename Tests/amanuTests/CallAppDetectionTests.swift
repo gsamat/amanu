@@ -358,4 +358,19 @@ struct CallAppDetectionTests {
         let processes = [process("com.spotify.client", name: "Spotify", output: true)]
         #expect(AudioProcesses.matching(families: [], in: processes).isEmpty)
     }
+
+    @Test("Idle input polling only inspects processes that are actively running input")
+    func runningInputSkipsIdleProcessMetadataQueries() {
+        var described: [UInt32] = []
+        let active = AudioProcesses.collectRunningInput(
+            objects: [10, 20, 30, 40],
+            isRunningInput: { $0 == 20 || $0 == 40 },
+            describe: { id in
+                described.append(id)
+                return process("us.zoom.xos", name: "zoom.us", object: id, input: true)
+            })
+
+        #expect(described == [20, 40])
+        #expect(active.map(\.object) == [20, 40])
+    }
 }

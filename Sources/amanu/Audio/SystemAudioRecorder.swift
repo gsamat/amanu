@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreAudio
 import Foundation
+import os
 import os.lock
 
 /// Records system audio output to a file via a Core Audio process tap
@@ -9,6 +10,8 @@ import os.lock
 /// aggregate device. First use triggers the one-time "System Audio Recording"
 /// TCC prompt and lights the purple recording indicator while active.
 final class SystemAudioRecorder {
+    private static let logger = Logger(subsystem: "me.samat.amanu", category: "SystemAudioRecorder")
+
     /// Whose output lands on the far-end track.
     enum Scope: Equatable {
         /// Everything the Mac plays. Safe and indiscriminate: notification
@@ -331,7 +334,8 @@ final class SystemAudioRecorder {
 
     private func cleanup() {
         if let procID, aggregateID != kAudioObjectUnknown {
-            AudioDeviceDestroyIOProcID(aggregateID, procID)
+            let status = AudioDeviceDestroyIOProcID(aggregateID, procID)
+            logCleanupFailure("AudioDeviceDestroyIOProcID", objectID: aggregateID, status: status)
         }
         procID = nil
         // Drain any IOProc block already running on `queue` before releasing
@@ -339,14 +343,26 @@ final class SystemAudioRecorder {
         // race a final write.
         queue.sync {}
         if aggregateID != kAudioObjectUnknown {
-            AudioHardwareDestroyAggregateDevice(aggregateID)
+            let id = aggregateID
+            let status = AudioHardwareDestroyAggregateDevice(id)
+            logCleanupFailure("AudioHardwareDestroyAggregateDevice", objectID: id, status: status)
             aggregateID = AudioObjectID(kAudioObjectUnknown)
         }
         if tapID != kAudioObjectUnknown {
-            AudioHardwareDestroyProcessTap(tapID)
+            let id = tapID
+            let status = AudioHardwareDestroyProcessTap(id)
+            logCleanupFailure("AudioHardwareDestroyProcessTap", objectID: id, status: status)
             tapID = AudioObjectID(kAudioObjectUnknown)
         }
         file = nil
         state.withLock { $0.meter = AudioMeterPeak() }
+    }
+
+    private func logCleanupFailure(_ operation: String, objectID: AudioObjectID, status: OSStatus) {
+        guard status != noErr else { return }
+        Self.logger.error("\(operation, privacy: .public) failed for object \(objectID, privacy: .public) with status \(status, privacy: .public)")
+        FileHandle.standardError.write(
+            Data("system audio cleanup: \(operation) failed for object \(objectID) (status \(status))\n".utf8)
+        )
     }
 }

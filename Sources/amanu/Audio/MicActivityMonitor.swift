@@ -112,7 +112,7 @@ enum MicActivityMonitor {
     ///     app isn't in any list.
     ///   - ignoring: extra bundle ids or process names to never count.
     static func check(callApps: [String], ignoring: [String] = []) -> Result {
-        guard let processes = AudioProcesses.all() else {
+        guard let processes = AudioProcesses.runningInput() else {
             // No per-process view: we cannot separate our own capture from
             // anyone else's, and a monitor that mistakes itself for a meeting
             // is worse than no monitor. Auto-record simply stays off.
