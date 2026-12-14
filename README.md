@@ -248,16 +248,19 @@ and settings live outside Scoop's application directory and are retained.
 
 #### WinGet
 
-The package `FandsSoftware.Amanu` has been
-[submitted to Microsoft's community repository](https://github.com/microsoft/winget-pkgs/pull/445053)
-and has passed Microsoft's installation, metadata, and other validation checks.
-It is awaiting review. Once merged and available in the source:
+Install from Microsoft's community repository:
 
 ```powershell
 winget install --id FandsSoftware.Amanu --exact --source winget
 ```
 
-Until then, use Setup, the portable ZIP, or the Scoop manifest above. The
+The package is published in WinGet
+([initial PR #445053](https://github.com/microsoft/winget-pkgs/pull/445053),
+with newer versions rolling through
+[PR #447426](https://github.com/microsoft/winget-pkgs/pull/447426)); once
+installed, Amanu updates itself automatically via the stable Windows feed. For
+the newest Windows release directly, use Setup, the portable ZIP, or the Scoop
+manifest above. The
 [WinGet manifests and maintenance instructions](windows/packaging/winget/README.md)
 are included in this repository. Amanu has no published Chocolatey package yet.
 

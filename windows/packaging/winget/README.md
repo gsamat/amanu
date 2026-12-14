@@ -1,19 +1,15 @@
 # Amanu in WinGet
 
-Version 0.6.6 is submitted in [draft PR #447426](https://github.com/microsoft/winget-pkgs/pull/447426).
-Its manifests passed local Windows validation and pin the downloaded, signature-verified
-installer and SHA-256. Public packages, native Unicode paths and real Whisper transcription
-were verified on Windows. Installation, upgrade and uninstall in a separate Windows profile
-were not tested for 0.6.6; the working installation was preserved. The PR remains a draft
-pending catalog validation. Submission does not establish public WinGet availability.
+The package identifier is `FandsSoftware.Amanu`. The initial submission
+([PR #445053](https://github.com/microsoft/winget-pkgs/pull/445053), version
+0.6.1) is merged and published in WinGet.
 
-The package identifier is `FandsSoftware.Amanu`. The initial submission is
-[PR #445053](https://github.com/microsoft/winget-pkgs/pull/445053). Microsoft's
-installation, metadata, and other validation checks have passed; review is pending.
-Version 0.6.4 is submitted in [draft PR #445780](https://github.com/microsoft/winget-pkgs/pull/445780).
-Its manifests passed local Windows validation. Isolated install, upgrade, and uninstall
-tests could not run because no isolated Windows environment was available; the PR
-remains a draft pending Microsoft validation results.
+Version 0.6.6 is submitted in [PR #447426](https://github.com/microsoft/winget-pkgs/pull/447426),
+which has passed Microsoft's catalog validation and moderator approval and is
+ready to merge. Its manifests pin the downloaded, signature-verified installer
+and SHA-256. The superseded 0.6.4 draft
+([PR #445780](https://github.com/microsoft/winget-pkgs/pull/445780)) has been
+closed. A manifest PR for 0.6.7 has not been submitted yet.
 
 Each Windows release has a
 three-file manifest set: version, installer, and default locale. The submitted

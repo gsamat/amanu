@@ -258,9 +258,15 @@ binaries to sign, notarize and ship for nothing.
   replacing `/Applications/Amanu.app`, or the survivor keeps answering the
   doorbell the new copy is ringing.
 
-## Afterwards
+## Afterwards (optional)
 
-Verify as a stranger would, from a clean directory:
+Stage 8 already checks the notarized DMG locally (`stapler validate` and
+`spctl --assess`), confirms GitHub serves the asset with HTTP 200, verifies
+both published appcast feeds byte for byte, and checks `gsamat/homebrew-tap`.
+Routine releases do not need manual post-release checks.
+
+Run the checks below only when a release touches Sparkle, the EdDSA signing
+key, `Packaging/Amanu-Info.plist`, notarization, or `appcast.xml` generation:
 
 ```sh
 curl -fsSLO https://github.com/gsamat/amanu/releases/download/vX.Y.Z/amanu-vX.Y.Z-macos-universal.dmg
@@ -270,12 +276,12 @@ xcrun stapler validate amanu-vX.Y.Z-macos-universal.dmg
 spctl --assess --type open --context context:primary-signature -v amanu-vX.Y.Z-macos-universal.dmg
 ```
 
-Then verify the update itself, which is the only check that exercises the whole
-chain at once. Keep an older build installed, or reinstall one, and use **Check
-for updates…** from either menu. It should find the new version, show the
-release notes rendered as HTML, download, verify, install and relaunch. If it
-finds nothing, the build number did not go up. If it finds the update and then
-refuses it, the feed and the asset disagree — re-sign and redeploy the feed.
+To exercise the full Sparkle update chain when updater code or metadata
+changed, keep an older build installed and use **Check for updates…** from
+either menu. It should find the new version, show the release notes rendered
+as HTML, download, verify, install and relaunch. If it finds nothing, the
+build number did not go up. If it finds the update and then refuses it, the
+feed and the asset disagree — re-sign and redeploy the feed.
 
 Finally, if anything bit you on the way through, write it into
 `docs/pitfalls.md` — that file is the whole reason this one is as short as it
