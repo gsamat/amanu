@@ -12,7 +12,12 @@ Includes everything in 0.6.7 plus:
 
 ## Validation
 
-- Pending final build, full test run (`Amanu.Core.Tests`, `Amanu.Audio.Tests`, `Amanu.Live.Tests`), and physical desktop UI/audio validation on the Windows host before release publication.
+- **CI (`windows-2025`, run `49374031480`)**: Release build succeeded with 0 warnings; `Test-ReleaseInstallerName.ps1` (5/5), `Amanu.Core.Tests` (153/153), `Amanu.Live.Tests` (47/47, including inline live-model download progress bar visibility), and `Amanu.Audio.Tests` (14/14) passed; native MSVC `local-runtime`, `local-runtime-gpu` (LunarG Vulkan SDK 1.4.350.0), and `live-runtime` builds plus CPU/Unicode smoke tests passed; Azure Artifact Signing signed all 52 unsigned binaries and `Test-ReleaseSignatures.ps1` verified every executable and DLL in the publish directory, Setup installer, full `.nupkg`, and portable ZIP.
+- **Physical Windows 11 x64 host (Intel Core i5-10310U, Intel UHD Graphics, Smart App Control enforced)**:
+  - Verified `SHA256SUMS` and Authenticode signatures across `Amanu-0.6.8-Setup.exe` (`Fands Software LLC`) and all 524 executables/DLLs in `Amanu-stable-Portable.zip` (0 unsigned/invalid).
+  - Verified `local-runtime-gpu\transcribe-cli.exe` detected `Vulkan0` (`Intel(R) UHD Graphics`) and transcribed 16 kHz speech with `parakeet-tdt-0.6b-v3-Q8_0.gguf` on both Vulkan (`--backend auto`) and CPU (`--backend cpu`) with matching output.
+  - Verified `live-runtime` (`Amanu.exe --live-worker`) loaded `ggml-cpu-haswell.dll` and initialized `nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf` cleanly.
+  - Verified the signed desktop GUI (`StatusWindow` audio device selectors, microphone test toggle, output sound test, manual recording, and recording-only stereo `audio.m4a` + `meta.json` archiving with raw WAV cleanup) with **0** Windows Code Integrity / Smart App Control block events (`3077`/`3118`).
 
 # Amanu for Windows 0.6.7
 
