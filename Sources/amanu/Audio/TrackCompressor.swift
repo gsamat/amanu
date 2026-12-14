@@ -48,10 +48,7 @@ enum TrackCompressor {
             candidates.insert("\(stem).caf")
             candidates.insert("\(stem).m4a")
         }
-        candidates.insert("mixed.m4a")
-        candidates.insert("mixed.tmp.m4a")
-        candidates.insert("multichannel.m4a")
-        candidates.insert("multichannel.tmp.m4a")
+        candidates.formUnion(TranscriptionScratch.derivedAudio)
         candidates.insert("audio.m4a")
         candidates.insert("audio.tmp.m4a")
 
@@ -171,11 +168,9 @@ enum TrackCompressor {
         }
         // Derived from the tracks and regenerated on demand; keeping it costs
         // more than the tracks themselves.
-        try? FileManager.default.removeItem(at: dir.appendingPathComponent("mixed.m4a"))
-        try? FileManager.default.removeItem(at: dir.appendingPathComponent("mixed.tmp.m4a"))
-        try? FileManager.default.removeItem(at: dir.appendingPathComponent("multichannel.m4a"))
-        try? FileManager.default.removeItem(
-            at: dir.appendingPathComponent("multichannel.tmp.m4a"))
+        for derived in TranscriptionScratch.derivedAudio {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(derived))
+        }
         log("archived mic left + system right → audio.m4a (\(saved))")
     }
 
@@ -190,8 +185,7 @@ enum TrackCompressor {
         let fm = FileManager.default
         let originals = (meta["archived_from"] as? [String: String]).map { Array($0.values) }
             ?? ["mic.caf", "system.caf"]
-        let leftovers = Set(originals + ["mixed.m4a", "mixed.tmp.m4a", "multichannel.m4a",
-                                         "multichannel.tmp.m4a", "audio.tmp.m4a"])
+        let leftovers = Set(originals + TranscriptionScratch.derivedAudio + ["audio.tmp.m4a"])
             .filter { $0 != "audio.m4a" && fm.fileExists(atPath: dir.appendingPathComponent($0).path) }
         guard !leftovers.isEmpty else { return }
         guard let archive = try? AVAudioFile(forReading: dir.appendingPathComponent("audio.m4a")),

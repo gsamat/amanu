@@ -59,24 +59,52 @@ enum MultichannelSpeakerLabels {
         }
     }
 
+    /// Map mono diarization output from a single active side (`me` or `them`)
+    /// onto Amanu's side vocabulary, preserving remote voice suffixes (`A`, `B`)
+    /// so `collapseSingleSides` can later keep distinct remote speakers.
+    static func mapSingleSide(_ segments: [TranscriptSegment], side: String) -> [Transcript.Segment] {
+        segments.map { segment in
+            let trimmed = segment.speaker?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let label = trimmed.isEmpty ? side : "\(side) \(trimmed)"
+            return Transcript.Segment(
+                speaker: label,
+                start_ms: Int(segment.start * 1000),
+                end_ms: Int(segment.end * 1000),
+                text: segment.text)
+        }
+    }
+
+    /// Finalize side labels after echo filtering:
+    /// - The local microphone always collapses to plain `me` (matching local
+    ///   diarization, which only separates voices on `them`), so noise bursts
+    ///   or acoustic bleed on the mic never invent `me A`, `me B`, `me C` (#48).
+    /// - The far side (`them`) drops its suffix only when a single voice
+    ///   survives; multiple remote voices stay distinct (`them A`, `them B`).
     static func collapseSingleSides(
         _ segments: [Transcript.Segment]
     ) -> [Transcript.Segment] {
-        let labels = ["me", "them"].reduce(into: [String: Set<String>]()) { out, side in
-            out[side] = Set(segments.map(\.speaker).filter {
-                $0 == side || $0.hasPrefix("\(side) ")
-            })
-        }
+        let remoteLabels = Set(segments.map(\.speaker).filter {
+            $0 == "them" || $0.hasPrefix("them ")
+        })
         return segments.map { segment in
-            let side = ["me", "them"].first {
-                segment.speaker == $0 || segment.speaker.hasPrefix("\($0) ")
+            if segment.speaker == "me" || segment.speaker.hasPrefix("me ") {
+                guard segment.speaker != "me" else { return segment }
+                return Transcript.Segment(
+                    speaker: "me",
+                    start_ms: segment.start_ms,
+                    end_ms: segment.end_ms,
+                    text: segment.text)
             }
-            guard let side, labels[side]?.count == 1 else { return segment }
-            return Transcript.Segment(
-                speaker: side,
-                start_ms: segment.start_ms,
-                end_ms: segment.end_ms,
-                text: segment.text)
+            if (segment.speaker == "them" || segment.speaker.hasPrefix("them ")),
+               remoteLabels.count == 1,
+               segment.speaker != "them" {
+                return Transcript.Segment(
+                    speaker: "them",
+                    start_ms: segment.start_ms,
+                    end_ms: segment.end_ms,
+                    text: segment.text)
+            }
+            return segment
         }
     }
 

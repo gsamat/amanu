@@ -1,4 +1,6 @@
+import AVFoundation
 import Foundation
+import os.lock
 import Testing
 
 @testable import amanu
@@ -45,6 +47,130 @@ struct AssemblyAIEngineTests {
             .init(speaker: "me B", start_ms: 1000, end_ms: 2000, text: "local"),
         ])
         #expect(collapsed.map(\.speaker) == ["them", "me"])
+    }
+
+    @Test("Multiple microphone voices collapse to plain me while remote voices stay distinct")
+    func multipleMicVoicesCollapseToPlainMe() {
+        let collapsed = MultichannelSpeakerLabels.collapseSingleSides([
+            .init(speaker: "me A", start_ms: 0, end_ms: 1000, text: "first"),
+            .init(speaker: "me B", start_ms: 1200, end_ms: 2000, text: "second"),
+            .init(speaker: "them A", start_ms: 2100, end_ms: 3000, text: "remote one"),
+            .init(speaker: "them B", start_ms: 3100, end_ms: 4000, text: "remote two"),
+        ])
+        #expect(collapsed.map(\.speaker) == ["me", "me", "them A", "them B"])
+    }
+
+    @Test("A silent mic track sends mono system audio to multichannel engines and keeps remote voices",
+          .freshHome(config: #"{"offline_echo_cancellation": false}"#))
+    func silentMicSendsMonoSystemToMultichannelEngine() async throws {
+        let recordings = try TestRecordings()
+        defer { recordings.remove() }
+        let dir = try recordings.session("2026-12-14-silent-mic")
+        let mic = dir.appendingPathComponent("mic.caf")
+        try FileManager.default.removeItem(at: mic)
+        try TestAudio.write(to: mic, seconds: 3) { _, _ in 0 }
+
+        let observedChannels = OSAllocatedUnfairLock<[AVAudioChannelCount]>(initialState: [])
+        let engine = FakeEngine("assemblyai", input: .multichannel, answer: { audio, _ in
+            let channels = try AVAudioFile(forReading: audio).processingFormat.channelCount
+            observedChannels.withLock { $0.append(channels) }
+            return [
+                TranscriptSegment(start: 0.2, end: 1.0, text: "Привет", speaker: "A"),
+                TranscriptSegment(start: 1.2, end: 2.0, text: "Как дела?", speaker: "B"),
+            ]
+        })
+
+        try await TranscriptionCoordinator(engine: engine, onStop: { nil }).transcribeNow(dir)
+
+        #expect(observedChannels.withLock { $0 } == [1])
+        let transcript = try #require(PostProcessor.readTranscript(dir))
+        #expect(transcript.segments.map(\.speaker) == ["them A", "them B"])
+    }
+
+    @Test("A silent mic channel inside a compressed stereo archive also sends mono system audio",
+          .freshHome(config: #"{"offline_echo_cancellation": false, "keep_audio": true}"#))
+    func silentArchivedMicChannelSendsMonoSystem() async throws {
+        let recordings = try TestRecordings()
+        defer { recordings.remove() }
+        let dir = try recordings.session("2026-12-14-silent-archive")
+        let mic = dir.appendingPathComponent("mic.caf")
+        try FileManager.default.removeItem(at: mic)
+        try TestAudio.write(to: mic, seconds: 2) { _, _ in 0 }
+        TrackCompressor.compress(sessionDir: dir)
+
+        let observedChannels = OSAllocatedUnfairLock<[AVAudioChannelCount]>(initialState: [])
+        let engine = FakeEngine("assemblyai", input: .multichannel, answer: { audio, _ in
+            let channels = try AVAudioFile(forReading: audio).processingFormat.channelCount
+            observedChannels.withLock { $0.append(channels) }
+            return [TranscriptSegment(start: 0.2, end: 1.0, text: "Только собеседник", speaker: "A")]
+        })
+
+        try await TranscriptionCoordinator(engine: engine, onStop: { nil }).transcribeNow(dir)
+
+        #expect(observedChannels.withLock { $0 } == [1])
+        let transcript = try #require(PostProcessor.readTranscript(dir))
+        #expect(transcript.segments.map(\.speaker) == ["them"])
+        #expect(!FileManager.default.fileExists(
+            atPath: dir.appendingPathComponent(TranscriptionInputs.soloSystemFile).path))
+    }
+
+    @Test("Hallucinated mic segments emitted during muted stretches are dropped while real speech stays",
+          .freshHome(config: #"{"offline_echo_cancellation": false}"#))
+    func silentStretchMicHallucinationsAreDropped() async throws {
+        let recordings = try TestRecordings()
+        defer { recordings.remove() }
+        let dir = try recordings.session("2026-12-14-muted-stretch")
+        let mic = dir.appendingPathComponent("mic.caf")
+        try FileManager.default.removeItem(at: mic)
+        // Real speech for 0..1s, muted silence for 1..4s.
+        try TestAudio.write(to: mic, seconds: 4) { _, frame in
+            let t = Double(frame) / 48_000
+            return t < 1.0 ? Float(0.1 * sin(2 * .pi * 440 * t)) : 0
+        }
+        let system = dir.appendingPathComponent("system.caf")
+        try FileManager.default.removeItem(at: system)
+        try TestAudio.writeTone(to: system, seconds: 4, frequency: 330, amplitude: 0.1)
+
+        let engine = FakeEngine("assemblyai", input: .multichannel, answer: { _, _ in
+            [
+                TranscriptSegment(start: 0.1, end: 0.9, text: "Привет, я тут", speaker: "1A"),
+                TranscriptSegment(start: 2.0, end: 2.8, text: "Продолжение следует...", speaker: "1A"),
+                TranscriptSegment(start: 2.9, end: 3.7, text: "Редактор субтитров А.Семкин", speaker: "1B"),
+                TranscriptSegment(start: 1.5, end: 2.5, text: "Обсуждаем релиз", speaker: "2A"),
+                TranscriptSegment(start: 3.0, end: 3.8, text: "Согласен", speaker: "2B"),
+            ]
+        })
+
+        try await TranscriptionCoordinator(engine: engine, onStop: { nil }).transcribeNow(dir)
+
+        let transcript = try #require(PostProcessor.readTranscript(dir))
+        #expect(transcript.segments.map(\.speaker) == ["me", "them A", "them B"])
+        #expect(transcript.segments.map(\.text) == ["Привет, я тут", "Обсуждаем релиз", "Согласен"])
+    }
+
+    @Test("When both tracks are digital silence, multichannel engines are not called",
+          .freshHome(config: #"{"offline_echo_cancellation": false}"#))
+    func bothTracksSilentSkipsMultichannelUpload() async throws {
+        let recordings = try TestRecordings()
+        defer { recordings.remove() }
+        let dir = try recordings.session("2026-12-14-all-silent")
+        for name in ["mic.caf", "system.caf"] {
+            let url = dir.appendingPathComponent(name)
+            try FileManager.default.removeItem(at: url)
+            try TestAudio.write(to: url, seconds: 2) { _, _ in 0 }
+        }
+
+        let engine = FakeEngine("assemblyai", input: .multichannel, answer: { _, _ in
+            [TranscriptSegment(start: 0.1, end: 1.0, text: "phantom", speaker: "1A")]
+        })
+
+        do {
+            try await TranscriptionCoordinator(engine: engine, onStop: { nil }).transcribeNow(dir)
+            Issue.record("Expected permanent empty-transcript failure when both tracks are silent")
+        } catch {
+            #expect((error as? TranscriptionFailure)?.isPermanent == true)
+        }
+        #expect(engine.counts.heard.isEmpty)
     }
 
     @Test("A transcription request keeps channel separation and diarization")

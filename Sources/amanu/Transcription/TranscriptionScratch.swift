@@ -18,6 +18,8 @@ enum TranscriptionScratch {
     static let derivedAudio = [
         TranscriptionInputs.mixedFile, "mixed.tmp.m4a",
         TranscriptionInputs.multichannelFile, TranscriptionInputs.multichannelTemporary,
+        TranscriptionInputs.soloMicFile, TranscriptionInputs.soloMicTemporary,
+        TranscriptionInputs.soloSystemFile, TranscriptionInputs.soloSystemTemporary,
     ]
 
     /// What `remove` would take from `dir`, by name.

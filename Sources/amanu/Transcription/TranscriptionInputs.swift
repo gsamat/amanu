@@ -14,6 +14,10 @@ struct TranscriptionInputs {
     static let mixedFile = "mixed.m4a"
     static let multichannelFile = "multichannel.m4a"
     static let multichannelTemporary = "multichannel.tmp.m4a"
+    static let soloMicFile = "solo-me.m4a"
+    static let soloMicTemporary = "solo-me.tmp.m4a"
+    static let soloSystemFile = "solo-them.m4a"
+    static let soloSystemTemporary = "solo-them.tmp.m4a"
 
     let session: URL
     let audio: URL
@@ -63,6 +67,27 @@ struct TranscriptionInputs {
         }
 
         let sharedArchive = sharedArchive
+        let activeTracks = try await activeMultichannelTracks(in: dir)
+        if activeTracks.isEmpty {
+            return []
+        }
+
+        // If only one side actually carries audio (e.g. muted mic or silent
+        // system tap), send that single side as mono rather than uploading a
+        // silent second channel for a cloud engine to hallucinate over (#48).
+        if activeTracks.count == 1, let active = activeTracks.first {
+            let mono = try await soloMonoFile(for: active, in: dir)
+            let silentSide = active.speaker == "me" ? "them" : "me"
+            log("\(silentSide) is silent — transcribing \(active.speaker) mono "
+                + "(\(mono.lastPathComponent), \(engine.name))")
+            var mapped = MultichannelSpeakerLabels.mapSingleSide(
+                try await engine.transcribe(mono), side: active.speaker)
+            if active.speaker == "me" {
+                mapped = await filterSilentMic(mapped, micURL: mono, channel: nil)
+            }
+            return mapped
+        }
+
         let file = sharedArchive
             ? dir.appendingPathComponent(meta.tracks[0].file)
             : dir.appendingPathComponent(Self.multichannelFile)
@@ -92,7 +117,110 @@ struct TranscriptionInputs {
         }
 
         log("transcribing \(file.lastPathComponent) (\(engine.name))")
-        return MultichannelSpeakerLabels.map(try await engine.transcribe(file))
+        let mapped = MultichannelSpeakerLabels.map(try await engine.transcribe(file))
+        return await filterSilentMic(mapped, micURL: file, channel: 0)
+    }
+
+    /// Which of the session's `me`/`them` tracks actually contain audible
+    /// signal. Mirrors `perTrack()`'s missing/empty/digital-silence rules so a
+    /// silent side is skipped before upload instead of hallucinated on (#48).
+    private func activeMultichannelTracks(in dir: URL) async throws -> [SessionMeta.Track] {
+        let missing = meta.tracks.filter {
+            $0.channel == nil
+                && !FileManager.default.fileExists(atPath: dir.appendingPathComponent($0.file).path)
+        }
+        let heard = meta.tracks.contains { track in
+            let url = dir.appendingPathComponent(track.file)
+            return FileManager.default.fileExists(atPath: url.path)
+                && (track.channel != nil || !Self.holdsNoAudio(url))
+        }
+        if let gone = missing.first, !heard {
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [
+                NSFilePathErrorKey: dir.appendingPathComponent(gone.file).path,
+            ])
+        }
+
+        var active: [SessionMeta.Track] = []
+        for track in meta.tracks where track.speaker == "me" || track.speaker == "them" {
+            let stored = dir.appendingPathComponent(track.file)
+            if track.channel == nil, missing.contains(where: { $0.file == track.file }) {
+                log("\(track.file) is not in the folder — \(track.speaker) is silent in this "
+                    + "recording")
+                continue
+            }
+            guard FileManager.default.fileExists(atPath: stored.path) else {
+                throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: stored.path])
+            }
+            if track.channel == nil, Self.holdsNoAudio(stored) {
+                log("\(track.file) holds no audio — \(track.speaker) is silent in this recording")
+                continue
+            }
+            let channel = track.channel
+            let isSilent = await Task.detached(priority: .utility) {
+                Self.holdsOnlySilence(stored, channel: channel)
+            }.value
+            if isSilent {
+                log("\(track.file)\(channel.map { " channel \($0)" } ?? "") is digital silence "
+                    + "— \(track.speaker) is silent in this recording")
+                continue
+            }
+            active.append(track)
+        }
+        return active
+    }
+
+    /// One-channel aligned M4A for a single active track in `dir`, so cloud
+    /// engines see `channels == 1` (`multichannel: false`) and cache beside the
+    /// session. Stereo raw tracks (like `system.caf`) are downmixed to mono;
+    /// archived tracks extract only their own channel.
+    private func soloMonoFile(for track: SessionMeta.Track, in dir: URL) async throws -> URL {
+        let stored = dir.appendingPathComponent(track.file)
+        if track.channel == nil, track.offsetMs == 0,
+           let format = try? AVAudioFile(forReading: stored).processingFormat,
+           format.channelCount == 1 {
+            return stored
+        }
+        let targetName = track.speaker == "me" ? Self.soloMicFile : Self.soloSystemFile
+        let tempName = track.speaker == "me" ? Self.soloMicTemporary : Self.soloSystemTemporary
+        let target = dir.appendingPathComponent(targetName)
+        if FileManager.default.fileExists(atPath: target.path) {
+            return target
+        }
+        if let channel = track.channel {
+            let temporary = dir.appendingPathComponent(tempName)
+            do {
+                try await Task.detached(priority: .utility) {
+                    try AudioChannelExtractor.extract(channel: channel, from: stored, to: temporary)
+                    try? FileManager.default.removeItem(at: target)
+                    try FileManager.default.moveItem(at: temporary, to: target)
+                }.value
+            } catch {
+                try? FileManager.default.removeItem(at: temporary)
+                throw error
+            }
+            return target
+        }
+        try await AudioMixer.mix(
+            [AudioMixer.Track(url: stored, offset: TimeInterval(track.offsetMs) / 1000)],
+            to: target
+        )
+        return target
+    }
+
+    private func filterSilentMic(
+        _ segments: [Transcript.Segment], micURL: URL, channel: Int?
+    ) async -> [Transcript.Segment] {
+        guard segments.contains(where: { $0.speaker == "me" || $0.speaker.hasPrefix("me ") }) else {
+            return segments
+        }
+        let kept = await Task.detached(priority: .utility) {
+            Self.dropSilentMicSegments(segments, micURL: micURL, channel: channel)
+        }.value
+        let dropped = segments.count - kept.count
+        if dropped > 0 {
+            log("dropped \(dropped) silent mic segment(s)")
+        }
+        return kept
     }
 
     /// One pass per track, speaker taken from the track itself.
@@ -225,24 +353,116 @@ struct TranscriptionInputs {
     /// call's far end, so only a tap that delivered zeros stays beneath it.
     static let silenceCeiling: Float = 0.001
 
-    /// A track whose every sample stays under `silenceCeiling`. Stops at the
-    /// first louder sample, so a track with sound in it costs one read. A
-    /// track that cannot be read, cannot be measured, or has an implausibly
-    /// huge frame count (such as a corrupted sparse CAF) is not called silent:
-    /// the engine's own error is the better answer for it.
-    static func holdsOnlySilence(_ url: URL) -> Bool {
+    /// Below −56.5 dBFS RMS: above muted microphones and quiet room tone
+    /// (−62 dBFS), yet well under quiet speech (−46 dBFS) and the quiet-track
+    /// test floor. Used to discard hallucinated mic utterances emitted over
+    /// muted stretches during a call (#48).
+    static let micSegmentRMSFloor: Float = 0.0015
+    private static let micBucketSeconds: TimeInterval = 0.1
+    private static let micSegmentPadding: TimeInterval = 0.15
+
+    /// A track (or one channel of a stereo archive) whose every sample stays
+    /// under `silenceCeiling`. Stops at the first louder sample, so a track
+    /// with sound in it costs one read. A track that cannot be read, cannot be
+    /// measured, or has an implausibly huge frame count (such as a corrupted
+    /// sparse CAF) is not called silent: the engine's own error is the better
+    /// answer for it.
+    static func holdsOnlySilence(_ url: URL, channel selectedChannel: Int? = nil) -> Bool {
         guard let file = try? AVAudioFile(forReading: url),
               file.length > 0,
               file.length <= Int64(UInt32.max),
               let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000)
         else { return false }
+        if let selectedChannel,
+           selectedChannel < 0 || selectedChannel >= Int(file.processingFormat.channelCount) {
+            return false
+        }
         while file.framePosition < file.length {
             buffer.frameLength = 0
             guard (try? file.read(into: buffer)) != nil, buffer.frameLength > 0,
-                  let peak = AudioLevel.peak(of: buffer), peak < silenceCeiling
+                  let peak = AudioLevel.peak(of: buffer, channel: selectedChannel),
+                  peak < silenceCeiling
             else { return false }
         }
         return true
+    }
+
+    /// Drop `me` / `me *` segments whose microphone audio over that span stayed
+    /// below `micSegmentRMSFloor` (for example subtitle-credit hallucinations
+    /// emitted during muted stretches of a call, #48). Remote (`them`) segments
+    /// are never touched. Fails open if the audio file cannot be read.
+    static func dropSilentMicSegments(
+        _ segments: [Transcript.Segment],
+        micURL: URL,
+        channel selectedChannel: Int? = nil,
+        rmsFloor: Float = micSegmentRMSFloor
+    ) -> [Transcript.Segment] {
+        guard segments.contains(where: { $0.speaker == "me" || $0.speaker.hasPrefix("me ") }),
+              let buckets = rmsBuckets(of: micURL, channel: selectedChannel),
+              !buckets.isEmpty
+        else { return segments }
+
+        return segments.filter { segment in
+            guard segment.speaker == "me" || segment.speaker.hasPrefix("me ") else { return true }
+            let start = max(0, TimeInterval(segment.start_ms) / 1000 - micSegmentPadding)
+            let end = max(start, TimeInterval(segment.end_ms) / 1000 + micSegmentPadding)
+            let first = max(0, Int(floor(start / micBucketSeconds)))
+            let last = min(buckets.count - 1, Int(floor(end / micBucketSeconds)))
+            guard first <= last, first < buckets.count else { return false }
+            var loudest: Float = 0
+            for i in first...last { loudest = max(loudest, buckets[i]) }
+            return loudest >= rmsFloor
+        }
+    }
+
+    private static func rmsBuckets(of url: URL, channel selectedChannel: Int?) -> [Float]? {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let file = try? AVAudioFile(forReading: url),
+              file.length > 0
+        else { return nil }
+        let format = file.processingFormat
+        let channelCount = Int(format.channelCount)
+        if let selectedChannel, selectedChannel < 0 || selectedChannel >= channelCount {
+            return nil
+        }
+        let framesPerBucket = max(1, Int(format.sampleRate * micBucketSeconds))
+        guard let buffer = AVAudioPCMBuffer(
+            pcmFormat: format,
+            frameCapacity: AVAudioFrameCount(framesPerBucket * 10)
+        ) else { return nil }
+
+        var out: [Float] = []
+        var carrySquares: Float = 0
+        var carryFrames = 0
+        while true {
+            buffer.frameLength = 0
+            guard (try? file.read(into: buffer)) != nil, buffer.frameLength > 0 else { break }
+            guard let channels = buffer.floatChannelData else { return nil }
+            let frames = Int(buffer.frameLength)
+            for frame in 0..<frames {
+                let sample: Float
+                if let selectedChannel {
+                    sample = channels[selectedChannel][frame]
+                } else if channelCount == 1 {
+                    sample = channels[0][frame]
+                } else {
+                    var mixed: Float = 0
+                    for ch in 0..<channelCount { mixed += channels[ch][frame] }
+                    sample = mixed / Float(channelCount)
+                }
+                carrySquares += sample * sample
+                carryFrames += 1
+                if carryFrames == framesPerBucket {
+                    out.append((carrySquares / Float(framesPerBucket)).squareRoot())
+                    carrySquares = 0
+                    carryFrames = 0
+                }
+            }
+        }
+        if carryFrames > 0 {
+            out.append((carrySquares / Float(carryFrames)).squareRoot())
+        }
+        return out
     }
 
     /// One pass over mixed.m4a, speaker taken from the engine's diarization

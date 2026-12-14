@@ -42,22 +42,30 @@ enum AudioLevel {
     /// after measuring empty rooms.
     static let speechThreshold: Float = 0.01
 
-    /// Absolute peak across all channels, or nil when the buffer's sample
-    /// format isn't one we can read.
+    /// Absolute peak across all channels (or one channel when `channel` is
+    /// given), or nil when the buffer's sample format isn't one we can read or
+    /// the requested channel does not exist.
     ///
     /// nil is deliberately distinct from 0: callers use it to disable the
     /// silence backstop rather than to conclude "silent". A format we can't
     /// measure would otherwise look exactly like a dead-quiet meeting and stop
     /// the recording ten minutes in.
-    static func peak(of buffer: AVAudioPCMBuffer) -> Float? {
+    static func peak(of buffer: AVAudioPCMBuffer, channel selectedChannel: Int? = nil) -> Float? {
         let frames = Int(buffer.frameLength)
-        guard frames > 0 else { return 0 }
         let channels = Int(buffer.format.channelCount)
+        let range: Range<Int>
+        if let selectedChannel {
+            guard selectedChannel >= 0, selectedChannel < channels else { return nil }
+            range = selectedChannel..<(selectedChannel + 1)
+        } else {
+            range = 0..<channels
+        }
+        guard frames > 0 else { return 0 }
         let stride = max(1, buffer.stride)
 
         if let data = buffer.floatChannelData {
             var peak: Float = 0
-            for channel in 0..<channels {
+            for channel in range {
                 let samples = data[channel]
                 for i in 0..<frames { peak = max(peak, abs(samples[i * stride])) }
             }
@@ -68,7 +76,7 @@ enum AudioLevel {
             // of `Int16.min` does not fit in an `Int16`, and the trap would
             // land in the capture callback on the first clipped sample.
             var peak: UInt16 = 0
-            for channel in 0..<channels {
+            for channel in range {
                 let samples = data[channel]
                 for i in 0..<frames { peak = max(peak, samples[i * stride].magnitude) }
             }
