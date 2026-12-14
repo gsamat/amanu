@@ -1,12 +1,12 @@
 {
-  "version": "0.6.7",
+  "version": "0.6.8",
   "description": "Automatic meeting recording, transcription, and summaries for Windows 11.",
   "homepage": "https://amanu.me/",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/gsamat/amanu/releases/download/windows-v0.6.7/Amanu-stable-Portable.zip",
-      "hash": "b41efc697d6025e6f919cf446bbbea6282b80c133aa0e972c3cba47ff62873e3"
+      "url": "https://github.com/gsamat/amanu/releases/download/windows-v0.6.8/Amanu-stable-Portable.zip",
+      "hash": "9389fe15fbbf31c3a81457d4bdcb03b9123e360ba9eb55edb9c2a3895a23accb"
     }
   },
   "shortcuts": [
