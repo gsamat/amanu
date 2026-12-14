@@ -175,9 +175,11 @@ before it costs time and nothing else. Do not "helpfully" reorder them.
    not exist.
 8. **Publish.** The GitHub release stops being a draft; then the canonical
    appcast, README downloads and landing pages are committed and pushed,
-   and the site is rsynced to reina. The
+   `gsamat/homebrew-tap` (`Casks/amanu.rb`) is updated to the new version and
+   DMG SHA-256, and the site is rsynced to reina. The
    same appcast is committed and deployed at the legacy URL. Finally the script
-   fetches both feeds, compares them byte for byte with what it signed, and
+   fetches both feeds, compares them byte for byte with what it signed, verifies
+   the published Homebrew cask, and
    asks GitHub for the asset to confirm it answers 200.
 
 If stage 8 fails after publication, inspect which destinations were updated.

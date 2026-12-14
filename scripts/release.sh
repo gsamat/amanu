@@ -230,6 +230,7 @@ gh release edit "$TAG" --repo "$REPO" --draft=false --latest
 # start pointing at it.
 python3 scripts/update-site-download-links.py "$SITE" "$ASSET_URL"
 python3 scripts/update-readme-downloads.py --write --verify-downloads
+python3 scripts/update-homebrew-cask.py --version "$VERSION" --sha256 "$SHA" --write
 cp "$APPCAST" "$LEGACY_APPCAST"
 git add README.md landing/appcast.xml landing/index.html landing/ru/index.html
 git commit -q -m "Publish amanu $VERSION" || true
@@ -246,6 +247,7 @@ gh api "repos/$REPO/contents/README.md?ref=master" \
     -H 'Accept: application/vnd.github.raw+json' > dist/published-README.md
 python3 scripts/update-readme-downloads.py --check --verify-downloads \
     --readme dist/published-README.md
+python3 scripts/update-homebrew-cask.py --version "$VERSION" --sha256 "$SHA" --check
 curl -fsS https://amanu.me/appcast.xml > dist/published-appcast.xml
 diff -q "$APPCAST" dist/published-appcast.xml \
     || die "the published feed is not the file we signed"
