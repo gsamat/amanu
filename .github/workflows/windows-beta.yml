@@ -134,6 +134,26 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
 
+      - name: Collect unsigned binaries for Azure Artifact Signing
+        if: steps.artifact_signing.outputs.available == 'true'
+        shell: pwsh
+        run: |
+          $publishRoot = [IO.Path]::GetFullPath("${{ runner.temp }}/amanu-publish")
+          $unsigned = @(
+            Get-ChildItem -LiteralPath $publishRoot -Recurse -File |
+              Where-Object { $_.Extension -in '.exe', '.dll' } |
+              Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne 'Valid' } |
+              ForEach-Object { [IO.Path]::GetRelativePath($publishRoot, $_.FullName) } |
+              Sort-Object
+          )
+          if ($unsigned.Count -eq 0) {
+            throw "Expected unsigned Amanu binaries in $publishRoot."
+          }
+          $catalogPath = Join-Path $publishRoot "amanu-sign-catalog.txt"
+          [IO.File]::WriteAllLines($catalogPath, $unsigned, [Text.UTF8Encoding]::new($false))
+          Write-Host "Collected $($unsigned.Count) unsigned binaries for signing:"
+          $unsigned | ForEach-Object { Write-Host "  $_" }
+
       - name: Sign Amanu payload with Azure Artifact Signing
         if: steps.artifact_signing.outputs.available == 'true'
         uses: azure/artifact-signing-action@v2
@@ -141,15 +161,15 @@ jobs:
           endpoint: ${{ env.ARTIFACT_SIGNING_ENDPOINT }}
           signing-account-name: ${{ env.ARTIFACT_SIGNING_ACCOUNT }}
           certificate-profile-name: ${{ env.ARTIFACT_SIGNING_PROFILE }}
-          files: |
-            ${{ runner.temp }}\amanu-publish\Amanu.exe
-            ${{ runner.temp }}\amanu-publish\Amanu.dll
-            ${{ runner.temp }}\amanu-publish\Amanu.Core.dll
-            ${{ runner.temp }}\amanu-publish\local-runtime\transcribe-cli.exe
-            ${{ runner.temp }}\amanu-publish\local-runtime-gpu\transcribe-cli.exe
+          files-catalog: ${{ runner.temp }}\amanu-publish\amanu-sign-catalog.txt
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
+
+      - name: Remove temporary signing catalog
+        if: always() && steps.artifact_signing.outputs.available == 'true'
+        shell: pwsh
+        run: Remove-Item -LiteralPath "${{ runner.temp }}/amanu-publish/amanu-sign-catalog.txt" -Force -ErrorAction SilentlyContinue
 
       - name: Decode optional signing certificate
         id: certificate
@@ -201,7 +221,8 @@ jobs:
             '--releaseNotes', 'windows/RELEASE_NOTES.md',
             '--outputDir', '${{ runner.temp }}/amanu-release',
             '--azureTrustedSignFile', $metadataPath,
-            # First-party DLLs are signed above. Leave third-party DLLs untouched.
+            # All unsigned first-party, native runtime, and third-party DLLs are signed above.
+            # Leave already-signed .NET runtime DLLs untouched.
             '--signExclude', '(?i)\.dll$'
           )
           & '${{ runner.temp }}/velopack/vpk.exe' @packArgs

@@ -36,6 +36,23 @@ class WindowsBetaWorkflowSafetyTests(unittest.TestCase):
         )
         self.assertIn("exit 1", guard["run"])
 
+    def test_azure_signing_covers_all_unsigned_binaries_and_cleans_catalog_before_pack(self):
+        workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+        steps = workflow["jobs"]["build"]["steps"]
+        collect = next(step for step in steps if step.get("name") == "Collect unsigned binaries for Azure Artifact Signing")
+        sign = next(step for step in steps if step.get("name") == "Sign Amanu payload with Azure Artifact Signing")
+        cleanup = next(step for step in steps if step.get("name") == "Remove temporary signing catalog")
+        pack = next(step for step in steps if step.get("name") == "Package with Azure Artifact Signing")
+
+        self.assertLess(steps.index(collect), steps.index(sign))
+        self.assertLess(steps.index(sign), steps.index(cleanup))
+        self.assertLess(steps.index(cleanup), steps.index(pack))
+        self.assertIn("'.exe', '.dll'", collect["run"])
+        self.assertIn("Status -ne 'Valid'", collect["run"])
+        self.assertIn("files-catalog", sign["with"])
+        self.assertIn("amanu-sign-catalog.txt", sign["with"]["files-catalog"])
+        self.assertIn("amanu-sign-catalog.txt", cleanup["run"])
+
 
 if __name__ == "__main__":
     unittest.main()

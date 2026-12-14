@@ -8,6 +8,7 @@ Includes everything in 0.6.7 plus:
 - **Microphone startup retry (`AUDCLNT_E_NOT_INITIALIZED`)**: if WASAPI rejects initial microphone activation/start with `0x88890001`, Amanu disposes the broken client and retries once cleanly without retrying permission errors.
 - **Setup live-model progress bar placement**: downloading the live transcription model (`nemotron-live`) now displays its progress bar and status inside the live-transcript section instead of under **On this computer** (fixes #51).
 - **Cleaner cloud speaker labels and silent-mic filtering**: microphone segments always collapse to `me` (keeping remote speakers `them A`, `them B`, … distinct), digitally silent tracks are skipped before uploading to AssemblyAI / ElevenLabs, and `me` utterances over muted stretches (`< −56.5 dBFS` RMS) are dropped automatically (fixes #48).
+- **Windows 11 Smart App Control compatibility**: every bundled native runtime DLL (`live-runtime`, `local-runtime`, `local-runtime-gpu`, including `ggml*.dll`, `ggml-vulkan.dll`, and `transcribe.dll`) and unsigned third-party library is now Authenticode-signed with Microsoft Artifact Signing (`Fands Software LLC`) and verified in CI so Windows 11 Smart App Control no longer blocks loading local or live transcription DLLs.
 
 ## Validation
 
