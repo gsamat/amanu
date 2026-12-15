@@ -492,11 +492,22 @@ final class AppController {
 
         let wanted: NSApplication.ActivationPolicy = Config.dockIcon() ? .regular : .accessory
         guard NSApp.activationPolicy() != wanted else { return }
+        let wasActive = NSApp.isActive, keyWindow = NSApp.keyWindow
+        let windows = NSApp.orderedWindows.filter(\.isVisible)
         NSApp.setActivationPolicy(wanted)
         // Coming back to .regular hands the menu bar to whatever was in front
         // while amanu had no place in the switcher, so its own windows are
         // left in front of an application menu belonging to someone else.
-        if wanted == .regular { NSApp.activate(ignoringOtherApps: true) }
+        // Going .accessory deactivates amanu, and its windows drop behind the
+        // next app as if they had closed — so an app that was in front is put
+        // back in front with its windows in their order, on the next turn,
+        // because the deactivation lands after this call returns.
+        guard wanted == .regular || wasActive else { return }
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            for window in windows.reversed() { window.orderFront(nil) }
+            keyWindow?.makeKey()
+        }
     }
 
     /// Resume processing and optional calendar prompts after setup. Microphone
