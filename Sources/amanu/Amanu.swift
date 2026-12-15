@@ -1022,13 +1022,23 @@ final class AppController {
         onSetupAvailable?(available)
     }
 
-    /// The Dock icon: show the window, or put it away if amanu was already in
-    /// front and it's sitting there.
+    /// The Dock icon: bring the window up, or put it away if amanu was already
+    /// in front and it's sitting there. Brought up rather than just ordered
+    /// front, because a reopen is always somebody asking.
+    ///
+    /// With no Dock icon the reopen came from opening Amanu again — Spotlight
+    /// leaves amanu active — which only ever means "show me the window". And
+    /// LaunchServices answers that open by putting amanu back in the Dock,
+    /// because the bundle is a regular app that goes accessory at runtime, so
+    /// the policy is set again — first, since going accessory deactivates
+    /// the app and would leave the window behind whatever was in front.
     func toggleWindow(alreadyActive: Bool) {
-        if alreadyActive, window.isVisible {
+        let dock = Config.dockIcon()
+        if !dock { NSApp.setActivationPolicy(.accessory) }
+        if alreadyActive, window.isVisible, dock {
             window.hide()
         } else {
-            window.show()
+            window.bringToFront()
         }
     }
 
