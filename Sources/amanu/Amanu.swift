@@ -748,9 +748,12 @@ final class AppController {
         // Close the old epoch synchronously. Any partial result already in
         // flight is rejected by the coordinator's epoch check.
         session.installLiveAudioSinks(mic: nil, system: nil)
-        let language = LiveTranscriptionLanguage.prompt(for: Config.transcriptionLanguageHint())
+        let language = Config.transcriptionLanguageHint() ?? "auto"
+        let provider = Config.liveTranscriptionProvider()
+        let model = provider.configuredModel()
         Task { [liveTranscription] in
-            await liveTranscription.setEnabled(enabled, language: language)
+            await liveTranscription.setEnabled(
+                enabled, language: language, provider: provider, model: model)
         }
     }
 
@@ -811,11 +814,15 @@ final class AppController {
 
         guard let newSession = session else { return true }
         let liveEnabled = Config.liveTranscriptionEnabled()
-        let liveLanguage = LiveTranscriptionLanguage.prompt(for: Config.transcriptionLanguageHint())
+        let liveLanguage = Config.transcriptionLanguageHint() ?? "auto"
+        let liveProvider = Config.liveTranscriptionProvider()
+        let liveModel = liveProvider.configuredModel()
         Task { [weak self, liveTranscription] in
             await liveTranscription.beginRecording(
                 enabled: liveEnabled,
                 language: liveLanguage,
+                provider: liveProvider,
+                model: liveModel,
                 update: { [weak self] snapshot in
                     Task { @MainActor in self?.showLive(snapshot) }
                 },

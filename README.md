@@ -494,7 +494,15 @@ only explicit decisions (including a chosen language mode). A compact example:
   the microphone and system channels separately, with speaker diarization on
   each; a mono import uses the same diarization. Set `ELEVENLABS_API_KEY` or
   save a key in `~/.config/amanu/keys/elevenlabs`. `live_transcription.enabled`
-  controls the on-device preview.
+  toggles live captions, and `live_transcription.provider` selects `local`
+  (on-device Nemotron on Apple Silicon), `gemini`, `openai`, or `deepgram`.
+  Cloud defaults can be customised with `live_transcription.gemini.model`
+  (`gemini-transcribe-live-1`), `live_transcription.gemini.api_key_path`
+  (`~/.config/amanu/keys/gemini` or `GEMINI_API_KEY`),
+  `live_transcription.openai.model` (`gpt-live-transcribe`, reuses your OpenAI
+  key), `live_transcription.deepgram.model` (`nova-3` or `flux-general-multi`),
+  and `live_transcription.deepgram.api_key_path` (`~/.config/amanu/keys/deepgram`
+  or `DEEPGRAM_API_KEY`).
 - `auto_record.*` covers `enabled`, `mic_activity`, `calendar`,
   `start_delay_seconds`, `stop_delay_seconds`, `min_duration_seconds`,
   `max_duration_minutes`, `silence_stop_minutes`, `apps`, and `ignore_apps`.

@@ -16,6 +16,16 @@ enum Credentials {
         }
     }
 
+    /// Whether a cloud live transcription provider has a key available.
+    static func hasLiveKey(for provider: LiveTranscriptionProvider) -> Bool {
+        switch provider {
+        case .local: return true
+        case .gemini: return Config.geminiKey() != nil
+        case .openai: return hasTranscriptionKey(for: "openai")
+        case .deepgram: return Config.deepgramKey() != nil
+        }
+    }
+
     // MARK: - where a key lives
 
     /// The file a key for one purpose is read from, and so the one a key
@@ -74,6 +84,29 @@ enum Credentials {
                 return Slot(path: named, isNamedInConfig: true)
             }
             return Slot(path: Config.assemblyAIKeyPath, isNamedInConfig: false)
+        }
+    }
+
+    /// The file a cloud live transcription key is read from. OpenAI reuses the
+    /// shared OpenAI slot so nobody has to paste their OpenAI key twice.
+    static func liveSlot(
+        for provider: LiveTranscriptionProvider, in config: [String: Any]?
+    ) -> Slot? {
+        switch provider {
+        case .local:
+            return nil
+        case .openai:
+            return transcriptionSlot(for: "openai", in: config)
+        case .gemini:
+            if let named = pathSetting(.liveTranscriptionGeminiKeyPath, in: config) {
+                return Slot(path: named, isNamedInConfig: true)
+            }
+            return Slot(path: Config.geminiKeyPath, isNamedInConfig: false)
+        case .deepgram:
+            if let named = pathSetting(.liveTranscriptionDeepgramKeyPath, in: config) {
+                return Slot(path: named, isNamedInConfig: true)
+            }
+            return Slot(path: Config.deepgramKeyPath, isNamedInConfig: false)
         }
     }
 
@@ -265,6 +298,8 @@ enum Credentials {
             case elevenLabs
             case anthropic
             case openAI(baseURL: String)
+            case gemini
+            case deepgram
         }
 
         let service: Service
@@ -279,8 +314,34 @@ enum Credentials {
             case .openAI(let baseURL):
                 return await SummaryKeyProbe.check(
                     provider: .openAI, key: key, openAIBaseURL: baseURL, session: session)
+            case .gemini: return await Credentials.gemini(key, session: session)
+            case .deepgram: return await Credentials.deepgram(key, session: session)
             }
         }
+    }
+
+    static func gemini(_ key: String, session: URLSession = .shared) async -> Verdict {
+        var request = URLRequest(
+            url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1")!)
+        request.timeoutInterval = 15
+        request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+        do {
+            let (_, response) = try await session.data(for: request)
+            guard let status = (response as? HTTPURLResponse)?.statusCode else { return .unreachable }
+            if status == 200 { return .works }
+            // Gemini returns HTTP 400 (API_KEY_INVALID) for a rejected key.
+            if status == 400 || status == 401 || status == 403 { return .refused }
+            return .unexpected(status: status)
+        } catch {
+            return .unreachable
+        }
+    }
+
+    static func deepgram(_ key: String, session: URLSession = .shared) async -> Verdict {
+        var request = URLRequest(url: URL(string: "https://api.deepgram.com/v1/auth/token")!)
+        request.timeoutInterval = 15
+        request.setValue("Token \(key)", forHTTPHeaderField: "authorization")
+        return await ask(request, session: session)
     }
 
     /// Ask AssemblyAI whether it knows this key, now, rather than finding out

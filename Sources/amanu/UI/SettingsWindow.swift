@@ -451,7 +451,9 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             localEngine: Config.transcriptionLocalEngine(),
             appleSilicon: Platform.supportsAppleSiliconModels)
         let updates = ModelStorage.updatesAfterDeleting(
-            model.kind, choice: choice, liveEnabled: Config.liveTranscriptionEnabled())
+            model.kind, choice: choice,
+            liveEnabled: Config.liveTranscriptionEnabled()
+                && Config.liveTranscriptionProvider() == .local)
 
         let alert = NSAlert()
         alert.alertStyle = .warning
