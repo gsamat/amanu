@@ -164,6 +164,37 @@ actor LiveTranscriptionCoordinator {
     }
 
     func finishRecording() async {
+        // Stop feeding new audio immediately. If cloud streams are active,
+        // briefly drain their final server events before freezing the epoch so
+        // the last spoken words survive behind "Show transcript". Connecting
+        // sockets close immediately so Stop can never stall on a bad network.
+        pendingSinks = nil
+        attach?(nil)
+        let activeCloud = Array(cloudStreams.values)
+        let inFlightCloud = connectingCloudStreams
+        cloudStreams.removeAll(keepingCapacity: false)
+        connectingCloudStreams.removeAll(keepingCapacity: false)
+
+        let oldLoad = loadTask
+        oldLoad?.cancel()
+        loadTask = nil
+        continuations.forEach { $0.finish() }
+        continuations.removeAll(keepingCapacity: false)
+        let oldConsumers = consumerTasks
+        consumerTasks.forEach { $0.cancel() }
+        consumerTasks.removeAll(keepingCapacity: false)
+        let oldManagers = Array(managers.values)
+        managers.removeAll(keepingCapacity: false)
+
+        for stream in inFlightCloud { await stream.close() }
+        if !activeCloud.isEmpty {
+            await withTaskGroup(of: Void.self) { group in
+                for stream in activeCloud {
+                    group.addTask { await stream.drainAndClose() }
+                }
+            }
+        }
+
         transcript.finishRecording()
         isRecording = false
         status = .idle
@@ -174,14 +205,9 @@ actor LiveTranscriptionCoordinator {
         update = nil
         attach = nil
 
-        // Close cloud sockets BEFORE awaiting load/consumer tasks so any
-        // suspended WebSocket receive/send unblocks immediately and never
-        // delays the canonical post-meeting transcription queue.
-        let detached = detachPipeline()
-        for stream in detached.cloudStreams { await stream.close() }
-        await detached.load?.value
-        for task in detached.consumers { await task.value }
-        for manager in detached.managers { await manager.cleanup() }
+        await oldLoad?.value
+        for task in oldConsumers { await task.value }
+        for manager in oldManagers { await manager.cleanup() }
         sharedModels = nil
         sharedModelsVariant = nil
     }
@@ -468,6 +494,10 @@ actor LiveTranscriptionCoordinator {
             silentSeconds[source] = 0
             pendingCloudCommit.remove(source)
             _ = transcript.endSegment(speaker: source.speaker, epoch: epoch)
+        case .retractProvisional:
+            silentSeconds[source] = 0
+            pendingCloudCommit.remove(source)
+            _ = transcript.retractProvisional(speaker: source.speaker, epoch: epoch)
         }
         publish()
     }

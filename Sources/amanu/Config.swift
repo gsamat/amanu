@@ -322,16 +322,22 @@ enum Config {
     }
 
     static func geminiKey() -> String? {
-        for name in ["GEMINI_API_KEY", "GOOGLE_API_KEY"] {
-            if let env = Home.current.variable(name), !env.trimmed.isEmpty {
-                return env.trimmed
-            }
+        if let env = Home.current.variable("GEMINI_API_KEY"), !env.trimmed.isEmpty {
+            return env.trimmed
         }
         let json = load()
         if let configured = text(.liveTranscriptionGeminiKeyPath, in: json)?.trimmed {
             return secret(at: Home.current.expanding(configured))
         }
-        return secret(at: geminiKeyPath) ?? secret(atAnyOf: geminiSharedKeyPaths)
+        if let saved = secret(at: geminiKeyPath) ?? secret(atAnyOf: geminiSharedKeyPaths) {
+            return saved
+        }
+        // GOOGLE_API_KEY is often set for unrelated tools (Maps, Vertex), so keep
+        // it as the last fallback rather than shadowing a Gemini key saved in Setup.
+        if let fallback = Home.current.variable("GOOGLE_API_KEY"), !fallback.trimmed.isEmpty {
+            return fallback.trimmed
+        }
+        return nil
     }
 
     static func deepgramKey() -> String? {

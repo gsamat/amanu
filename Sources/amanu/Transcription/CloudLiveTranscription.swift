@@ -5,6 +5,7 @@ enum LiveStreamEvent: Sendable, Equatable {
     case partial(String)
     case final(String)
     case segmentEnded
+    case retractProvisional
 }
 
 enum CloudLiveError: LocalizedError, Equatable, Sendable {
@@ -443,7 +444,7 @@ struct OpenAILiveCodec: LiveProtocolCodec {
             if let transcript = json["transcript"] as? String, !transcript.liveTrimmed.isEmpty {
                 parsed.events.append(.final(transcript))
             } else {
-                parsed.events.append(.segmentEnded)
+                parsed.events.append(.retractProvisional)
             }
 
         default:
@@ -457,7 +458,7 @@ struct OpenAILiveCodec: LiveProtocolCodec {
 
 struct DeepgramLiveCodec: LiveProtocolCodec {
     let provider: LiveTranscriptionProvider = .deepgram
-    let requiresSetupAck = false
+    var requiresSetupAck: Bool { isFlux }
     let commitsOnPause = false
     let isFlux: Bool
 
@@ -540,11 +541,16 @@ struct DeepgramLiveCodec: LiveProtocolCodec {
         var parsed = ParsedLiveMessage()
         let type = json["type"] as? String
 
+        if type == "Connected" {
+            parsed.isSetupComplete = true
+            return parsed
+        }
+
         if type == "TurnInfo" {
             let event = json["event"] as? String ?? ""
             let transcript = (json["transcript"] as? String)?.liveTrimmed ?? ""
             if event == "EndOfTurn" {
-                parsed.events.append(transcript.isEmpty ? .segmentEnded : .final(transcript))
+                parsed.events.append(transcript.isEmpty ? .retractProvisional : .final(transcript))
             } else if !transcript.isEmpty {
                 parsed.events.append(.partial(transcript))
             }
@@ -578,7 +584,7 @@ struct DeepgramLiveCodec: LiveProtocolCodec {
                 combined = committedPrefix.isEmpty ? transcript : "\(committedPrefix) \(transcript)"
             }
             committedPrefix = ""
-            parsed.events.append(combined.isEmpty ? .segmentEnded : .final(combined))
+            parsed.events.append(combined.isEmpty ? .retractProvisional : .final(combined))
         } else if isFinal {
             if !transcript.isEmpty {
                 committedPrefix = committedPrefix.isEmpty
@@ -618,6 +624,7 @@ actor CloudLiveStream {
     private var lastAudioSentAt = Date()
     private var hasAudioSinceCommit = false
     private var isClosed = false
+    private var isDraining = false
     private var reconnecting = false
 
     init(
@@ -677,7 +684,7 @@ actor CloudLiveStream {
     }
 
     func send(_ buffer: AVAudioPCMBuffer) async throws {
-        guard !isClosed, !reconnecting,
+        guard !isClosed, !isDraining, !reconnecting,
               let pcm16 = converter.convert(buffer), !pcm16.isEmpty
         else { return }
         lastAudioSentAt = Date()
@@ -689,7 +696,7 @@ actor CloudLiveStream {
 
     @discardableResult
     func commitPause() async throws -> Bool {
-        guard !isClosed, !reconnecting, commitsOnPause, hasAudioSinceCommit,
+        guard !isClosed, !isDraining, !reconnecting, commitsOnPause, hasAudioSinceCommit,
               let message = codec.commitMessage()
         else { return false }
         let activeSocket = socket
@@ -699,7 +706,7 @@ actor CloudLiveStream {
     }
 
     func clearIdleBuffer() async {
-        guard !isClosed, !reconnecting, commitsOnPause, hasAudioSinceCommit,
+        guard !isClosed, !isDraining, !reconnecting, commitsOnPause, hasAudioSinceCommit,
               let message = codec.clearBufferMessage()
         else { return }
         let activeSocket = socket
@@ -708,9 +715,48 @@ actor CloudLiveStream {
         }
     }
 
+    /// Flushes remaining audio and briefly drains final server events before
+    /// closing the socket, so the last spoken words before Stop land in the
+    /// live preview without ever stalling longer than `timeout`.
+    func drainAndClose(timeout: Duration = .milliseconds(800)) async {
+        guard !isClosed else { return }
+        isDraining = true
+        keepAliveTask?.cancel()
+        keepAliveTask = nil
+
+        let currentSocket = socket
+        let flushMessage: URLSessionWebSocketTask.Message? =
+            (commitsOnPause && hasAudioSinceCommit)
+            ? codec.commitMessage()
+            : codec.closeMessage()
+        if let flushMessage {
+            hasAudioSinceCommit = false
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { try? await currentSocket.send(flushMessage) }
+                group.addTask { try? await Task.sleep(for: .milliseconds(300)) }
+                _ = await group.next()
+                group.cancelAll()
+            }
+        }
+        if let activeReceive = receiveTask {
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await activeReceive.value }
+                group.addTask {
+                    try? await Task.sleep(for: timeout)
+                    activeReceive.cancel()
+                    currentSocket.close()
+                }
+                _ = await group.next()
+                group.cancelAll()
+            }
+        }
+        await close()
+    }
+
     func close() async {
         guard !isClosed else { return }
         isClosed = true
+        isDraining = false
         keepAliveTask?.cancel()
         keepAliveTask = nil
         receiveTask?.cancel()
@@ -736,7 +782,6 @@ actor CloudLiveStream {
         let provider = self.provider
         let setup = codec.setupMessage(model: model, language: language)
         let needsAck = codec.requiresSetupAck
-        guard setup != nil || needsAck else { return }
 
         try await withTaskCancellationHandler {
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -744,16 +789,21 @@ actor CloudLiveStream {
                     if let setup {
                         try await activeSocket.send(setup)
                     }
-                    guard needsAck else { return }
-                    while !Task.isCancelled {
-                        let data = try Self.payload(from: try await activeSocket.receive())
-                        if await self.isClosed || Task.isCancelled { throw CancellationError() }
-                        let parsed = try await self.parseIncoming(data)
-                        for event in parsed.events {
+                    if needsAck {
+                        while !Task.isCancelled {
+                            let data = try Self.payload(from: try await activeSocket.receive())
                             if await self.isClosed || Task.isCancelled { throw CancellationError() }
-                            await onEvent(event)
+                            let parsed = try await self.parseIncoming(data)
+                            for event in parsed.events {
+                                if await self.isClosed || Task.isCancelled { throw CancellationError() }
+                                await onEvent(event)
+                            }
+                            if parsed.isSetupComplete { return }
                         }
-                        if parsed.isSetupComplete { return }
+                    } else {
+                        // Wait for the WebSocket 101 Upgrade before attaching audio sinks
+                        // (e.g. Deepgram, which has no setup acknowledgement frame).
+                        try await activeSocket.sendPing()
                     }
                 }
                 group.addTask {
@@ -793,12 +843,12 @@ actor CloudLiveStream {
             } catch is CancellationError {
                 return
             } catch let error as CloudLiveError {
-                guard !isClosed, !Task.isCancelled else { return }
+                guard !isClosed, !isDraining, !Task.isCancelled else { return }
                 // Server-rejected configuration / auth errors should surface immediately.
                 await onError(error)
                 return
             } catch {
-                guard !isClosed, !Task.isCancelled else { return }
+                guard !isClosed, !isDraining, !Task.isCancelled else { return }
                 consecutiveFailures += 1
                 guard consecutiveFailures <= maxReconnectAttempts else {
                     await onError(error)

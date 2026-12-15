@@ -186,6 +186,22 @@ struct LiveTranscriptState: Sendable {
         return true
     }
 
+    /// Removes a speaker's open provisional block when the engine retracts a
+    /// false hypothesis with an empty final result.
+    @discardableResult
+    mutating func retractProvisional(speaker: Speaker, epoch resultEpoch: Int) -> Bool {
+        guard isEnabled, resultEpoch == epoch,
+              let index = provisionalIndex.removeValue(forKey: speaker),
+              entries.indices.contains(index),
+              case .speech(let block) = entries[index], block.isProvisional
+        else { return false }
+        entries.remove(at: index)
+        for (other, otherIndex) in provisionalIndex where otherIndex > index {
+            provisionalIndex[other] = otherIndex - 1
+        }
+        return true
+    }
+
     mutating func finishRecording() {
         freezeProvisionalBlocks()
         isEnabled = false

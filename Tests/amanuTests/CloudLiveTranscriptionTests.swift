@@ -75,15 +75,30 @@ struct CloudLiveTranscriptionTests {
             #expect(Config.geminiKey() == "gem-file")
             #expect(Config.deepgramKey() == "dg-file")
         }
+
+        // GOOGLE_API_KEY is a fallback behind Amanu's saved Gemini drawer key.
+        let googleFallbackHome = Home(
+            url: dir, environment: ["GOOGLE_API_KEY": "google-maps-key"],
+            discoversTools: false, languageModels: { _ in [] }
+        )
+        Home.$scoped.withValue(googleFallbackHome) {
+            #expect(Config.geminiKey() == "gem-file")
+            #expect(!Credentials.liveKeyFromEnvironment(for: .gemini))
+        }
     }
 
-    @Test("Credentials probes handle Gemini 400 and Deepgram 401 refusals cleanly")
+    @Test("Credentials probes handle Gemini invalid key vs region 400 and Deepgram 401 cleanly")
     func keyProbes() async {
         let geminiOK = StubHTTP { req, _ in
             #expect(req.header("x-goog-api-key") == "good-gem")
             return .json(200, #"{"models":[]}"#)
         }
-        let geminiBad = StubHTTP { _, _ in .json(400, #"{"error":{"status":"INVALID_ARGUMENT"}}"#) }
+        let geminiBad = StubHTTP { _, _ in
+            .json(400, #"{"error":{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}"#)
+        }
+        let geminiRegion = StubHTTP { _, _ in
+            .json(400, #"{"error":{"status":"FAILED_PRECONDITION","message":"User location is not supported for the API use."}}"#)
+        }
         let dgOK = StubHTTP { req, _ in
             #expect(req.header("authorization") == "Token good-dg")
             return .json(200, #"{"access_token_id":"abc"}"#)
@@ -92,8 +107,25 @@ struct CloudLiveTranscriptionTests {
 
         #expect(await Credentials.gemini("good-gem", session: geminiOK.session) == .works)
         #expect(await Credentials.gemini("bad-gem", session: geminiBad.session) == .refused)
+        #expect(await Credentials.gemini("region-gem", session: geminiRegion.session) == .unexpected(status: 400))
         #expect(await Credentials.deepgram("good-dg", session: dgOK.session) == .works)
         #expect(await Credentials.deepgram("bad-dg", session: dgBad.session) == .refused)
+    }
+
+    @Test("Empty final retracts provisional noise and SetupProgress reports missing cloud live key")
+    func retractProvisionalAndSetupProgress() {
+        var state = LiveTranscriptState()
+        let epoch = state.beginRecording(enabled: true)
+        state.applyPartial(speaker: .you, text: "uh", startMilliseconds: 100, epoch: epoch)
+        state.applyPartial(speaker: .them, text: "Hello", startMilliseconds: 200, epoch: epoch)
+        let retracted = state.retractProvisional(speaker: .you, epoch: epoch)
+        #expect(retracted)
+        #expect(state.entries == [
+            .speech(.init(speaker: .them, text: "Hello", startMilliseconds: 200, isProvisional: true))
+        ])
+
+        let progress = SetupProgress(.init(liveKeyMissing: true))
+        #expect(progress.outstanding == [.liveKey])
     }
 
     @Test("SettingsApplier rewires live transcription when the provider or model changes while enabled")
@@ -423,7 +455,8 @@ struct CloudLiveTranscriptionTests {
         let switchSockets = OSAllocatedUnfairLock(initialState: [MockLiveWebSocket]())
         let switchCoordinator = LiveTranscriptionCoordinator(
             webSocketFactory: { request in
-                let ws = MockLiveWebSocket(request: request)
+                let initial = request.url?.path == "/v2/listen" ? [#"{"type":"Connected"}"#] : []
+                let ws = MockLiveWebSocket(request: request, initialResponses: initial)
                 switchSockets.withLock { $0.append(ws) }
                 return ws
             })

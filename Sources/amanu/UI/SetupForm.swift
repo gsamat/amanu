@@ -651,15 +651,16 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
 
         let detailText = Platform.supportsLocalModels
             ? localised(
-                "Streams live captions locally (Nemotron) or via Google Gemini, OpenAI, or Deepgram. "
-                    + "The final transcript still uses your main engine.",
+                "Streams live captions locally (Nemotron) or via Google Gemini, OpenAI, or Deepgram "
+                    + "(2 streams: mic + system). The final transcript still uses your main engine.",
                 "Показывает расшифровку в реальном времени локально (Nemotron) или через "
-                    + "Google Gemini, OpenAI или Deepgram. Итоговую расшифровку делает основной движок.")
-            : localised(
-                "Streams live captions via Google Gemini, OpenAI, or Deepgram. "
-                    + "The final transcript still uses your main engine.",
-                "Показывает расшифровку в реальном времени через Google Gemini, OpenAI или Deepgram. "
+                    + "Google Gemini, OpenAI или Deepgram (2 потока: микрофон + система). "
                     + "Итоговую расшифровку делает основной движок.")
+            : localised(
+                "Streams live captions via Google Gemini, OpenAI, or Deepgram "
+                    + "(2 streams: mic + system). The final transcript still uses your main engine.",
+                "Показывает расшифровку в реальном времени через Google Gemini, OpenAI или Deepgram "
+                    + "(2 потока: микрофон + система). Итоговую расшифровку делает основной движок.")
         let toggleRow = SetupLayout.row(
             leading: liveTranscription,
             title: SetupLayout.title(localised(
@@ -2156,17 +2157,21 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             }
         } else {
             let hasKey = Credentials.hasLiveKey(for: effectiveFormProvider)
-            if !hasKey { replacingLiveKey = false }
+            let fromEnv = Credentials.liveKeyFromEnvironment(for: effectiveFormProvider)
+            if !hasKey || fromEnv { replacingLiveKey = false }
             liveKeyLink.isHidden = false
-            liveChangeKeyButton.isHidden = !hasKey
-            liveKeyLine.isHidden = hasKey && !replacingLiveKey
+            liveChangeKeyButton.isHidden = !hasKey || fromEnv
+            liveKeyLine.isHidden = (hasKey && !replacingLiveKey) || fromEnv
             liveKey.placeholderString = effectiveFormProvider == .openai
                 ? localised("sk-…", "sk-…")
                 : localised("paste key", "вставьте ключ")
             if liveKeyStatus.stringValue == Self.checkingKey {
                 liveKeyStatus.stringValue = ""
             }
-            if hasKey {
+            if fromEnv {
+                liveStatus.stringValue = localised("from environment", "из переменной среды")
+                liveStatus.textColor = .systemGreen
+            } else if hasKey {
                 liveStatus.stringValue = effectiveFormProvider == .openai
                     ? localised("uses OpenAI key", "использует ключ OpenAI")
                     : localised("key saved", "ключ сохранён")
@@ -2374,7 +2379,9 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     var progress: SetupProgress {
         let prompt = LiveTranscriptionLanguage.prompt(for: Config.transcriptionLanguageHint())
         let live = Config.liveTranscriptionEnabled()
-        let liveLocal = live && Config.liveTranscriptionProvider() == .local
+        let selectedLive = Config.liveTranscriptionProvider()
+        let liveLocal = live && selectedLive == .local
+        let liveKeyMissing = live && selectedLive.isCloud && !Credentials.hasLiveKey(for: selectedLive)
         return SetupProgress(SetupProgress.Machine(
             loginItem: LoginItem.status(),
             microphone: SetupPermissions.microphone(),
@@ -2386,6 +2393,7 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             liveModelWanted: liveLocal,
             liveModelReady: liveLocal && liveModelStore.isReady(language: prompt),
             liveModelDownloading: liveDownloading,
+            liveKeyMissing: liveKeyMissing,
             summaryToolMissing: chosenSummaryIsMissing))
     }
 

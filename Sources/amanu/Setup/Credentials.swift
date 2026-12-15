@@ -320,17 +320,38 @@ enum Credentials {
         }
     }
 
+    /// Whether a cloud live transcription key is currently supplied by a
+    /// higher-priority environment variable (so writing a file would not override it).
+    static func liveKeyFromEnvironment(for provider: LiveTranscriptionProvider) -> Bool {
+        let name: String? = switch provider {
+        case .local: nil
+        case .gemini: "GEMINI_API_KEY"
+        case .openai: "OPENAI_API_KEY"
+        case .deepgram: "DEEPGRAM_API_KEY"
+        }
+        guard let name, let value = Home.current.variable(name) else { return false }
+        return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     static func gemini(_ key: String, session: URLSession = .shared) async -> Verdict {
         var request = URLRequest(
             url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1")!)
         request.timeoutInterval = 15
         request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
         do {
-            let (_, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(for: request)
             guard let status = (response as? HTTPURLResponse)?.statusCode else { return .unreachable }
             if status == 200 { return .works }
-            // Gemini returns HTTP 400 (API_KEY_INVALID) for a rejected key.
-            if status == 400 || status == 401 || status == 403 { return .refused }
+            if status == 401 || status == 403 { return .refused }
+            if status == 400 {
+                // Gemini returns HTTP 400 both for invalid keys (API_KEY_INVALID)
+                // and for unsupported regions (FAILED_PRECONDITION / location).
+                let body = String(decoding: data, as: UTF8.self)
+                if body.contains("API_KEY_INVALID") || body.contains("API key not valid") {
+                    return .refused
+                }
+                return .unexpected(status: status)
+            }
             return .unexpected(status: status)
         } catch {
             return .unreachable
