@@ -39,6 +39,13 @@ public sealed class AppSettings
     [JsonPropertyName("system_audio")]
     public string SystemAudio { get; set; } = "app";
 
+    /// <summary>Empty follows Windows; otherwise a stable WASAPI endpoint ID.</summary>
+    [JsonPropertyName("microphone_device")]
+    public string MicrophoneDevice { get; set; } = "";
+
+    [JsonPropertyName("output_device")]
+    public string OutputDevice { get; set; } = "";
+
     [JsonPropertyName("transcript_echo_filter")]
     public bool TranscriptEchoFilter { get; set; } = true;
 
@@ -163,6 +170,7 @@ public sealed class TranscriptionSettings
 {
     public static readonly IReadOnlyList<string> CloudEngines = ["assemblyai", "openai", "elevenlabs"];
     public static readonly IReadOnlyList<string> LocalEngines = ["parakeet", "whisper", "gigaam"];
+    public static readonly IReadOnlyList<string> LocalDevices = ["auto", "cpu"];
 
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; } = true;
@@ -180,6 +188,15 @@ public sealed class TranscriptionSettings
 
     [JsonPropertyName("local_engine")]
     public string LocalEngine { get; set; } = "parakeet";
+
+    /// <summary>
+    /// Where the final transcript's local model runs. <c>auto</c>: a GPU when the
+    /// runtime finds one through Vulkan, the processor otherwise and whenever the
+    /// GPU fails. <c>cpu</c>: always the processor. Live recognition stays on the
+    /// processor either way.
+    /// </summary>
+    [JsonPropertyName("local_device")]
+    public string LocalDevice { get; set; } = "auto";
 
     [JsonPropertyName("language")]
     public string? Language { get; set; }

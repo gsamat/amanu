@@ -208,4 +208,20 @@ public sealed class ProcessingContractTests
         Assert.DoesNotContain(filtered, segment => segment.Speaker == "me" && segment.Text.Contains("выпустить"));
         Assert.Contains(filtered, segment => segment.Text == "Согласен");
     }
+
+    [Fact]
+    public void SpeakerLabels_collapses_multiple_mic_voices_to_plain_me_while_keeping_remote_speakers_distinct()
+    {
+        var segments = new[]
+        {
+            new TranscriptSegment(0, 1_000, "first", SpeakerLabels.Raw(SpeakerLabels.Me, "A")),
+            new TranscriptSegment(1_100, 2_000, "second", SpeakerLabels.Raw(SpeakerLabels.Me, "B")),
+            new TranscriptSegment(2_100, 3_000, "remote one", SpeakerLabels.Raw(SpeakerLabels.Them, "A")),
+            new TranscriptSegment(3_100, 4_000, "remote two", SpeakerLabels.Raw(SpeakerLabels.Them, "B")),
+        };
+
+        var assigned = SpeakerLabels.Assign(segments);
+
+        Assert.Equal(["me", "me", "them A", "them B"], assigned.Select(segment => segment.Speaker));
+    }
 }

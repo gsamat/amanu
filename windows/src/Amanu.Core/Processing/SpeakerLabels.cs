@@ -28,6 +28,7 @@ public static class SpeakerLabels
         return segments.Select(segment =>
         {
             if (!TrySplit(segment.Speaker, out var side, out var voice)) return segment;
+            if (side == Me) return segment with { Speaker = Me };
             var list = voices[side];
             var letter = Letter(list.IndexOf(voice));
             var label = side.Length == 0 ? letter

@@ -33,7 +33,10 @@ release source, which is newer than the earlier beta tree in some checkouts.
 
 Install Git, the .NET 10 SDK, CMake, and Visual Studio 2022 C++ Build Tools with
 Desktop development with C++ and a Windows 11 SDK. Use a developer PowerShell
-with CMake and the MSVC toolchain available.
+with CMake and the MSVC toolchain available. Install the
+[Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows) as well to build GPU
+support into the final-transcript runtime; without it the build warns and
+produces a processor-only runtime.
 
 For managed-code development:
 
@@ -41,6 +44,7 @@ For managed-code development:
 dotnet restore Amanu.Windows.slnx
 dotnet build Amanu.Windows.slnx -c Release --no-restore
 dotnet test tests\Amanu.Core.Tests\Amanu.Core.Tests.csproj -c Release --no-restore
+dotnet test tests\Amanu.Audio.Tests\Amanu.Audio.Tests.csproj -c Release --no-restore
 dotnet test tests\Amanu.Live.Tests\Amanu.Live.Tests.csproj -c Release --no-restore
 dotnet run --project src\Amanu.App\Amanu.App.csproj -c Release
 ```
@@ -60,7 +64,14 @@ runtime, and packages the installer, portable ZIP, and stable update feed in
 Python, or separate native runtime installation. Models download from Settings.
 
 Both native builds use portable CPU variants rather than the build computer's
-CPU features. The final-transcript build runs a CPU discovery/startup check.
+CPU features. When the Vulkan SDK is present, the final-transcript build also
+produces `local-runtime-gpu`: the same CLI plus ggml's Vulkan module, kept out
+of `local-runtime` so that a broken Vulkan driver cannot affect the processor
+runtime. With `transcription.local_device` at `auto` (the default), final
+transcripts run through `local-runtime-gpu`, which uses a GPU when Vulkan offers
+one, and are retried on `local-runtime` if that fails; `cpu` always uses
+`local-runtime`. Live recognition always uses the processor. Both directories
+get the CPU discovery/startup check.
 It also runs `tests/Test-NativeUnicodePaths.ps1`: the CLI, model, WAV and batch
 list are exercised on paths containing Cyrillic, CJK, accented characters,
 spaces and emoji. This smoke test uses a generated WAV and deliberately short
@@ -73,6 +84,27 @@ for the real-time audio harness and CPU/memory behavior.
 Builds, tests, and audio/device checks must run on Windows. Cross-compiling on
 macOS or a green CI build does not replace testing the actual Windows recording
 flow. The release notes record the checks performed for each shipped version.
+
+## Choosing audio devices
+
+The main window shows a microphone selector and a call-audio output selector,
+each followed by a test button and measured sound level. **Same as Windows**
+follows the Windows default device; a specific device stays selected when it is
+disconnected. Selecting a replacement during a recording keeps the same meeting
+and the audio already saved. Silence alone does not report a device failure.
+
+Microphone checking creates no meeting or audio file. Output checking plays a
+short test signal through the selected device. Checking ends when the window
+is hidden. During a meeting, meters normally use the recording's own packets.
+The output test temporarily measures the selected endpoint without changing the
+scope of the meeting recording.
+
+The settings `microphone_device` and `output_device` are stable WASAPI endpoint
+IDs; an empty value means Windows defaults. An existing `system_audio=app`
+setting is preserved. Choosing an output for automatic endpoint recording asks
+explicitly before including music and notifications from that device.
+Device interruptions are recorded locally as timeline events in
+`audio-events.jsonl` next to the meeting's audio; missing audio is not recovered.
 
 ## Signing and release packaging
 

@@ -112,6 +112,10 @@ public static class SettingsSchema
 
         new(T("Audio", "Звук"),
         [
+            new("microphone_device", T("Microphone device", "Устройство микрофона"),
+                T("Empty follows Windows. Choose a device in the main window.", "Пусто — как в Windows. Выберите устройство в главном окне."), SettingKind.Text, AskedInSetup: true),
+            new("output_device", T("Call audio device", "Устройство звука звонка"),
+                T("Empty follows Windows. Choose a device in the main window.", "Пусто — как в Windows. Выберите устройство в главном окне."), SettingKind.Text, AskedInSetup: true),
             new("system_audio",
                 T("Record system audio from", "Записывать звук системы"),
                 T("app: only the call app and the processes it started. all: everything Windows plays, music and notifications included.",
@@ -156,6 +160,11 @@ public static class SettingsSchema
                 T("Which private model auto uses when the cloud is unavailable.",
                   "Какую локальную модель auto использует, когда облако недоступно."),
                 SettingKind.Choice, Options: TranscriptionSettings.LocalEngines, AskedInSetup: true),
+            new("transcription.local_device",
+                T("Local model device", "Где работает локальная модель"),
+                T("auto: the graphics card when Windows offers one through Vulkan, the processor otherwise or if the card fails. cpu: always the processor. Live transcription always uses the processor.",
+                  "auto — видеокарта, если Windows даёт к ней доступ через Vulkan, иначе или при её сбое — процессор. cpu — всегда процессор. Расшифровка по ходу встречи всегда идёт на процессоре."),
+                SettingKind.Choice, Options: TranscriptionSettings.LocalDevices),
             new("transcription.language",
                 T("Meeting language", "Язык встреч"),
                 T("Two-letter code for what meetings are mostly in. English is expected alongside it; the engines still decide which they heard.",

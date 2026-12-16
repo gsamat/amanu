@@ -66,6 +66,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Core tests failed." }
           dotnet test tests/Amanu.Live.Tests/Amanu.Live.Tests.csproj --no-restore --configuration Release
           if ($LASTEXITCODE -ne 0) { throw "Windows live tests failed." }
+          dotnet test tests/Amanu.Audio.Tests/Amanu.Audio.Tests.csproj --no-restore --configuration Release
+          if ($LASTEXITCODE -ne 0) { throw "Windows audio tests failed." }
 
       - name: Publish self-contained x64 app
         working-directory: windows
@@ -78,10 +80,26 @@ jobs:
           --property:Version=${{ env.AMANU_VERSION }}
           --output ${{ runner.temp }}/amanu-publish
 
+      # glslc and SPIRV-Headers from the official LunarG SDK compile ggml's Vulkan
+      # shaders into ggml-vulkan.dll (same installer step transcribe.cpp uses).
+      # Users need no SDK: the Vulkan loader ships with Windows GPU drivers.
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          $version = "1.4.350.0"
+          $installer = Join-Path $env:RUNNER_TEMP "vulkan_sdk.exe"
+          curl.exe -fsSL -o $installer "https://sdk.lunarg.com/sdk/download/$version/windows/vulkan_sdk.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Could not download Vulkan SDK $version." }
+          & $installer --accept-licenses --default-answer --confirm-command install
+          if ($LASTEXITCODE -ne 0) { throw "Vulkan SDK $version installer failed ($LASTEXITCODE)." }
+          Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "VULKAN_SDK=C:\VulkanSDK\$version"
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value "C:\VulkanSDK\$version\bin"
+
       - name: Build pinned local transcription CLI
         shell: pwsh
         run: |
-          & windows/scripts/Build-LocalRuntime.ps1 -PublishDirectory "${{ runner.temp }}/amanu-publish"
+          & windows/scripts/Build-LocalRuntime.ps1 -PublishDirectory "${{ runner.temp }}/amanu-publish" -RequireVulkan
 
       - name: Build pinned streaming runtime
         shell: pwsh
@@ -116,6 +134,26 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
 
+      - name: Collect unsigned binaries for Azure Artifact Signing
+        if: steps.artifact_signing.outputs.available == 'true'
+        shell: pwsh
+        run: |
+          $publishRoot = [IO.Path]::GetFullPath("${{ runner.temp }}/amanu-publish")
+          $unsigned = @(
+            Get-ChildItem -LiteralPath $publishRoot -Recurse -File |
+              Where-Object { $_.Extension -in '.exe', '.dll' } |
+              Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne 'Valid' } |
+              ForEach-Object { [IO.Path]::GetRelativePath($publishRoot, $_.FullName) } |
+              Sort-Object
+          )
+          if ($unsigned.Count -eq 0) {
+            throw "Expected unsigned Amanu binaries in $publishRoot."
+          }
+          $catalogPath = Join-Path $publishRoot "amanu-sign-catalog.txt"
+          [IO.File]::WriteAllLines($catalogPath, $unsigned, [Text.UTF8Encoding]::new($false))
+          Write-Host "Collected $($unsigned.Count) unsigned binaries for signing:"
+          $unsigned | ForEach-Object { Write-Host "  $_" }
+
       - name: Sign Amanu payload with Azure Artifact Signing
         if: steps.artifact_signing.outputs.available == 'true'
         uses: azure/artifact-signing-action@v2
@@ -123,14 +161,15 @@ jobs:
           endpoint: ${{ env.ARTIFACT_SIGNING_ENDPOINT }}
           signing-account-name: ${{ env.ARTIFACT_SIGNING_ACCOUNT }}
           certificate-profile-name: ${{ env.ARTIFACT_SIGNING_PROFILE }}
-          files: |
-            ${{ runner.temp }}\amanu-publish\Amanu.exe
-            ${{ runner.temp }}\amanu-publish\Amanu.dll
-            ${{ runner.temp }}\amanu-publish\Amanu.Core.dll
-            ${{ runner.temp }}\amanu-publish\local-runtime\transcribe-cli.exe
+          files-catalog: ${{ runner.temp }}\amanu-publish\amanu-sign-catalog.txt
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
+
+      - name: Remove temporary signing catalog
+        if: always() && steps.artifact_signing.outputs.available == 'true'
+        shell: pwsh
+        run: Remove-Item -LiteralPath "${{ runner.temp }}/amanu-publish/amanu-sign-catalog.txt" -Force -ErrorAction SilentlyContinue
 
       - name: Decode optional signing certificate
         id: certificate
@@ -182,7 +221,8 @@ jobs:
             '--releaseNotes', 'windows/RELEASE_NOTES.md',
             '--outputDir', '${{ runner.temp }}/amanu-release',
             '--azureTrustedSignFile', $metadataPath,
-            # First-party DLLs are signed above. Leave third-party DLLs untouched.
+            # All unsigned first-party, native runtime, and third-party DLLs are signed above.
+            # Leave already-signed .NET runtime DLLs untouched.
             '--signExclude', '(?i)\.dll$'
           )
           & '${{ runner.temp }}/velopack/vpk.exe' @packArgs

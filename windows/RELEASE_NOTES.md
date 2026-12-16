@@ -1,3 +1,24 @@
+# Amanu for Windows 0.6.8
+
+Includes everything in 0.6.7 plus:
+
+- **Vulkan GPU acceleration for local final transcripts** (`transcription.local_device`: `auto` by default, `cpu` to force CPU; automatic fallback to an isolated CPU runtime if a GPU driver fails; fixes #66).
+- **Audio device selection and sound checks** in the main window: choose microphone and output devices explicitly, view live input/output test levels, and log device interruptions to `audio-events.jsonl` (helps diagnose #68).
+- **Recording-only audio archiving**: when `transcription.enabled` is `false`, raw `mic.wav` and `system.wav` are now archived into stereo `audio.m4a` and `meta.json` records `compressed`, `audio_channels`, and `recorded_start_offset_ms` (matching macOS; fixes #56).
+- **Microphone startup retry (`AUDCLNT_E_NOT_INITIALIZED`)**: if WASAPI rejects initial microphone activation/start with `0x88890001`, Amanu disposes the broken client and retries once cleanly without retrying permission errors.
+- **Setup live-model progress bar placement**: downloading the live transcription model (`nemotron-live`) now displays its progress bar and status inside the live-transcript section instead of under **On this computer** (fixes #51).
+- **Cleaner cloud speaker labels and silent-mic filtering**: microphone segments always collapse to `me` (keeping remote speakers `them A`, `them B`, … distinct), digitally silent tracks are skipped before uploading to AssemblyAI / ElevenLabs, and `me` utterances over muted stretches (`< −56.5 dBFS` RMS) are dropped automatically (fixes #48).
+- **Windows 11 Smart App Control compatibility**: every bundled native runtime DLL (`live-runtime`, `local-runtime`, `local-runtime-gpu`, including `ggml*.dll`, `ggml-vulkan.dll`, and `transcribe.dll`) and unsigned third-party library is now Authenticode-signed with Microsoft Artifact Signing (`Fands Software LLC`) and verified in CI so Windows 11 Smart App Control no longer blocks loading local or live transcription DLLs.
+
+## Validation
+
+- **CI (`windows-2025`, run `49374031480`)**: Release build succeeded with 0 warnings; `Test-ReleaseInstallerName.ps1` (5/5), `Amanu.Core.Tests` (153/153), `Amanu.Live.Tests` (47/47, including inline live-model download progress bar visibility), and `Amanu.Audio.Tests` (14/14) passed; native MSVC `local-runtime`, `local-runtime-gpu` (LunarG Vulkan SDK 1.4.350.0), and `live-runtime` builds plus CPU/Unicode smoke tests passed; Azure Artifact Signing signed all 52 unsigned binaries and `Test-ReleaseSignatures.ps1` verified every executable and DLL in the publish directory, Setup installer, full `.nupkg`, and portable ZIP.
+- **Physical Windows 11 x64 host (Intel Core i5-10310U, Intel UHD Graphics, Smart App Control enforced)**:
+  - Verified `SHA256SUMS` and Authenticode signatures across `Amanu-0.6.8-Setup.exe` (`Fands Software LLC`) and all 524 executables/DLLs in `Amanu-stable-Portable.zip` (0 unsigned/invalid).
+  - Verified `local-runtime-gpu\transcribe-cli.exe` detected `Vulkan0` (`Intel(R) UHD Graphics`) and transcribed 16 kHz speech with `parakeet-tdt-0.6b-v3-Q8_0.gguf` on both Vulkan (`--backend auto`) and CPU (`--backend cpu`) with matching output.
+  - Verified `live-runtime` (`Amanu.exe --live-worker`) loaded `ggml-cpu-haswell.dll` and initialized `nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf` cleanly.
+  - Verified the signed desktop GUI (`StatusWindow` audio device selectors, microphone test toggle, output sound test, manual recording, and recording-only stereo `audio.m4a` + `meta.json` archiving with raw WAV cleanup) with **0** Windows Code Integrity / Smart App Control block events (`3077`/`3118`).
+
 # Amanu for Windows 0.6.7
 
 - Fixed local Whisper (`whisper-large-v3-turbo-Q8_0.gguf`) model downloads failing SHA-256 verification by pinning every local model URL to its verified Hugging Face revision.

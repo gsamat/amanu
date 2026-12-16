@@ -56,6 +56,130 @@ public static class AudioPreprocessor
         }
     }
 
+    /// <summary>Below −60 dBFS: digital silence / muted input, matching macOS.</summary>
+    public const float SilenceCeiling = 0.001f;
+
+    /// <summary>Below −56.5 dBFS RMS: muted mic / room tone floor for filtering hallucinated mic segments (#48).</summary>
+    public const float MicSegmentRmsFloor = 0.0015f;
+
+    /// <summary>
+    /// True when every sample in <paramref name="path"/> stays under <paramref name="ceiling"/>.
+    /// Fails open (returns false) if the file cannot be read.
+    /// </summary>
+    public static bool HoldsOnlySilence(string? path, float ceiling = SilenceCeiling)
+    {
+        if (path is null || !File.Exists(path)) return false;
+        try
+        {
+            using var reader = new AudioFileReader(path);
+            if (reader.Length == 0) return true;
+            ISampleProvider samples = reader;
+            var buffer = new float[reader.WaveFormat.SampleRate * Math.Max(1, reader.WaveFormat.Channels)];
+            int read;
+            while ((read = samples.Read(buffer.AsSpan())) > 0)
+            {
+                for (var i = 0; i < read; i++)
+                {
+                    if (MathF.Abs(buffer[i]) >= ceiling) return false;
+                }
+            }
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or FormatException or System.Runtime.InteropServices.COMException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Drop <c>me</c> segments whose microphone audio over that span stayed below
+    /// <paramref name="rmsFloor"/> (e.g. subtitle-credit hallucinations during muted stretches, #48).
+    /// Remote (<c>them</c>) segments are never touched. Fails open if the audio cannot be read.
+    /// </summary>
+    public static IReadOnlyList<TranscriptSegment> DropSilentMicSegments(
+        IReadOnlyList<TranscriptSegment> segments,
+        string micAudioPath,
+        int channel = -1,
+        float rmsFloor = MicSegmentRmsFloor)
+    {
+        static bool IsMic(string? speaker) =>
+            speaker is not null && (speaker.Equals(SpeakerLabels.Me, StringComparison.OrdinalIgnoreCase)
+                || speaker.StartsWith(SpeakerLabels.Me + " ", StringComparison.OrdinalIgnoreCase));
+
+        if (!segments.Any(segment => IsMic(segment.Speaker))) return segments;
+        var buckets = ReadRmsBuckets(micAudioPath, channel);
+        if (buckets is null || buckets.Count == 0) return segments;
+
+        const int bucketMs = 100;
+        const long paddingMs = 150;
+        var kept = new List<TranscriptSegment>(segments.Count);
+        foreach (var segment in segments)
+        {
+            if (!IsMic(segment.Speaker))
+            {
+                kept.Add(segment);
+                continue;
+            }
+            var startMs = Math.Max(0, segment.StartMs - paddingMs);
+            var endMs = Math.Max(startMs, segment.EndMs + paddingMs);
+            var first = (int)Math.Clamp(startMs / bucketMs, 0, buckets.Count);
+            var last = (int)Math.Clamp(endMs / bucketMs, -1, buckets.Count - 1);
+            if (first > last || first >= buckets.Count) continue;
+            float loudest = 0;
+            for (var i = first; i <= last; i++) loudest = MathF.Max(loudest, buckets[i]);
+            if (loudest >= rmsFloor) kept.Add(segment);
+        }
+        return kept;
+    }
+
+    private static List<float>? ReadRmsBuckets(string path, int selectedChannel)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            using var reader = new AudioFileReader(path);
+            var channels = reader.WaveFormat.Channels;
+            if (channels <= 0 || (selectedChannel >= 0 && selectedChannel >= channels)) return null;
+            ISampleProvider samples = reader;
+            var framesPerBucket = Math.Max(1, reader.WaveFormat.SampleRate / 10);
+            var buffer = new float[framesPerBucket * channels * 10];
+            var buckets = new List<float>();
+            double carrySquares = 0;
+            var carryFrames = 0;
+            int read;
+            while ((read = samples.Read(buffer.AsSpan())) > 0)
+            {
+                var frames = read / channels;
+                for (var frame = 0; frame < frames; frame++)
+                {
+                    float sample;
+                    if (selectedChannel >= 0) sample = buffer[frame * channels + selectedChannel];
+                    else if (channels == 1) sample = buffer[frame];
+                    else
+                    {
+                        float sum = 0;
+                        for (var ch = 0; ch < channels; ch++) sum += buffer[frame * channels + ch];
+                        sample = sum / channels;
+                    }
+                    carrySquares += sample * sample;
+                    carryFrames++;
+                    if (carryFrames == framesPerBucket)
+                    {
+                        buckets.Add(MathF.Sqrt((float)(carrySquares / framesPerBucket)));
+                        carrySquares = 0;
+                        carryFrames = 0;
+                    }
+                }
+            }
+            if (carryFrames > 0) buckets.Add(MathF.Sqrt((float)(carrySquares / carryFrames)));
+            return buckets;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or FormatException or System.Runtime.InteropServices.COMException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Whether a track delivered anything. A device that never produced a buffer
     /// leaves a WAV with a header and no samples; that side is silent, and the

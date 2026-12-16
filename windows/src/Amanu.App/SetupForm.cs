@@ -63,6 +63,14 @@ internal sealed class SetupForm
     private readonly TextBlock languageNote = Ui.Status();
     private readonly CheckBox live = Ui.Switch(T("Live transcript", "Расшифровка на лету"));
     private readonly TextBlock liveModelStatus = Ui.Status();
+    private readonly ProgressBar liveDownloadBar = new() { Width = 120, Height = 4, Minimum = 0, Maximum = 100, Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock liveDownloadStatus = Ui.Status();
+    private readonly StackPanel liveProgress = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Margin = new Thickness(16 + Ui.Indent, 0, 16, 12),
+        Visibility = Visibility.Collapsed,
+    };
 
     private readonly TextBlock folderPath = new() { FontFamily = new System.Windows.Media.FontFamily("Cascadia Mono, Consolas"), FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock folderDetail = Ui.Detail(FolderAdvice);
@@ -128,6 +136,13 @@ internal sealed class SetupForm
                 Ui.Detail(T("Windows needs no permission for it. Amanu records only the call app’s own sound; in a browser, other tabs of the same browser can be heard too.",
                     "Windows не спрашивает на него разрешения. Amanu записывает только звук самого приложения звонка; в браузере могут попасть и другие его вкладки."))))));
 
+        liveProgress.Children.Add(liveDownloadBar);
+        liveDownloadStatus.Margin = new Thickness(10, 0, 0, 0);
+        liveProgress.Children.Add(liveDownloadStatus);
+        var liveModelBlock = new StackPanel();
+        liveModelBlock.Children.Add(Ui.Row(Ui.Symbol(""), liveModelStatus, Ui.Detail(""), localDownload["nemotron-live"]));
+        liveModelBlock.Children.Add(liveProgress);
+
         View.Children.Add(Ui.Section(T("Transcription", "Расшифровка"), Ui.Group(14,
             TranscriptionBox(cloudKeyView),
             LanguageRow(),
@@ -135,7 +150,7 @@ internal sealed class SetupForm
                 Ui.Title(T("I want a live transcript during meetings", "Показывать расшифровку прямо во время встречи")),
                 Ui.Detail(T("Words appear as you speak, using a separate local model (about 750 MB to download). Nothing is sent to the cloud. The final transcript is made afterwards.",
                     "Слова появляются по мере речи. Для этого нужна отдельная локальная модель — около 750 МБ для скачивания. Звук не уходит в облако. Итоговая расшифровка делается после встречи."))),
-                Ui.Row(Ui.Symbol(""), liveModelStatus, Ui.Detail(""), localDownload["nemotron-live"])))));
+                liveModelBlock))));
 
         View.Children.Add(Ui.Section(T("Files", "Файлы"), Ui.Box(
             Ui.Row(Ui.Symbol(""), folderPath, folderDetail, Ui.Button(T("Choose…", "Выбрать…"), ChooseFolder)),
@@ -538,36 +553,50 @@ internal sealed class SetupForm
     private static string FolderAdvice => T("Outside Documents, so OneDrive doesn’t copy meetings anywhere by itself.",
         "Вне «Документов» — OneDrive не унесёт встречи в облако сам.");
 
+    private void UpdateLiveProgressVisibility() =>
+        liveProgress.Visibility = liveDownloadBar.Visibility == Visibility.Visible || liveDownloadStatus.Text.Length > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+
     private async Task DownloadAsync(string model)
     {
+        var isLive = string.Equals(model, "nemotron-live", StringComparison.OrdinalIgnoreCase);
+        var bar = isLive ? liveDownloadBar : downloadBar;
+        var status = isLive ? liveDownloadStatus : downloadStatus;
         downloadErrors.Remove(model);
-        downloadBar.Visibility = Visibility.Visible;
-        downloadBar.Value = 0;
-        downloadStatus.Text = T("preparing download…", "готовлюсь скачивать…");
+        status.Text = T("preparing download…", "готовлюсь скачивать…");
+        bar.Value = 0;
+        bar.Visibility = Visibility.Visible;
+        if (isLive) UpdateLiveProgressVisibility();
         localDownload[model].IsEnabled = false;
         try
         {
             await runtime.EnsureLocalModelAsync(model);
-            downloadStatus.Text = "";
+            status.Text = "";
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or InvalidDataException or InvalidOperationException or TaskCanceledException)
         {
             downloadErrors[model] = T("download failed: ", "не удалось скачать: ") + exception.Message;
-            downloadStatus.Text = downloadErrors[model];
+            status.Text = downloadErrors[model];
         }
         finally
         {
-            downloadBar.Visibility = Visibility.Collapsed;
+            bar.Visibility = Visibility.Collapsed;
+            if (isLive) UpdateLiveProgressVisibility();
             Refresh();
         }
     }
 
     private void OnDownloadProgress(object? sender, DownloadProgress progress) => View.Dispatcher.InvokeAsync(() =>
     {
-        downloadBar.Visibility = Visibility.Visible;
-        downloadBar.Value = progress.Percentage;
-        var name = EngineResolver.DisplayName(progress.Item.Replace("Model ", "", StringComparison.Ordinal));
-        downloadStatus.Text = $"{name}: {Ui.Megabytes(progress.Received)} / {Ui.Megabytes(progress.Total)}";
+        var modelId = progress.Item.Replace("Model ", "", StringComparison.Ordinal);
+        var isLive = string.Equals(modelId, "nemotron-live", StringComparison.OrdinalIgnoreCase);
+        var bar = isLive ? liveDownloadBar : downloadBar;
+        var status = isLive ? liveDownloadStatus : downloadStatus;
+        var name = EngineResolver.DisplayName(modelId);
+        status.Text = $"{name}: {Ui.Megabytes(progress.Received)} / {Ui.Megabytes(progress.Total)}";
+        bar.Value = progress.Percentage;
+        bar.Visibility = Visibility.Visible;
+        if (isLive) UpdateLiveProgressVisibility();
     });
 
     /// <summary>
