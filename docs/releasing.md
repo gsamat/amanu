@@ -23,8 +23,11 @@ gh workflow run windows-beta.yml --repo gsamat/amanu --ref <prepared-windows-rel
 
 Local `windows/scripts/Build-Release.ps1` and the workflow both produce
 `Amanu-<VERSION>-Setup.exe`, update installer metadata and generate `SHA256SUMS`.
-After publication, point both landing-page languages, `/win.exe` and package
-manifests at the versioned asset. Update the GitHub README from public releases:
+Both landing pages use [the Windows redirect](https://amanu.me/win.exe).
+The [server timer](../landing/README.md) updates it every ten minutes. Check the
+public redirect against the versioned asset. The published-downloads workflow
+also checks the redirect and both languages. Update package manifests and
+the GitHub README from public releases:
 
 ```sh
 python3 scripts/update-readme-downloads.py --write --verify-downloads
@@ -53,6 +56,29 @@ README.md in its publication commit, and verifies the README read back from
 GitHub. Dry runs do not update it. Read the live site URLs back and check their
 redirects and hashes against the published release. Keep already published
 assets intact.
+
+### Microsoft Store (EXE, x64)
+
+Use a Windows branch containing the Store validation steps. On every signed
+stable release, after publishing the GitHub feed, the Windows workflow checks
+silent install, embedded signatures, version and silent uninstall on the runner.
+It produces `Amanu-Store-<version>-x64` only after those checks pass. To prepare
+a Store-only candidate, dispatch the same workflow with `publish_release=false`
+and `upload_artifact=true`. Reserve a unique version for each changed binary.
+A Store failure after GitHub publication does not undo that release.
+
+For each release, run `python3 scripts/stage-windows-store.py RUN_ID x.y.z`
+from master. This verifies the report, publishes an immutable installer and
+downloads it again to verify SHA-256. Use its printed URL in the existing x64
+package in [Partner Center](https://partner.microsoft.com/en-us/dashboard/win32apps/48f4251e-dd3c-4cdf-86d1-5b4e4b1cfc0f/overview)
+with `--silent`. Keep the generative AI declaration and bilingual disclosure,
+describe the reporting control under Recordings → Summary in the reviewer notes,
+validate the package and submit. Review and act on reports received through
+the reporting address. Check the public US and LV installation manifests for
+XP9C837MVW02QB after certification. The website enables Store links only when
+the public installer has caught up. See the [Windows test task](windows-store-0.6.9-test.md).
+
+### Windows package managers
 
 After publishing the signed Windows assets, update the
 [Scoop manifest](../windows/packaging/scoop/amanu.json) and submit the new

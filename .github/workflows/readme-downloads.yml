@@ -44,3 +44,28 @@ jobs:
           done
           echo '::error::Published README downloads are stale or unavailable. Run python3 scripts/update-readme-downloads.py --write --verify-downloads and publish the README change.'
           exit 1
+
+  windows-site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: master
+      - name: Check both site languages and the public Windows redirect after sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/gsamat/amanu/releases?per_page=100' > "$RUNNER_TEMP/releases.json"
+          expected=$(python3 -c 'import json,sys; from scripts.windows_site import public_downloads; print(public_downloads(json.load(open(sys.argv[1])), windows_only=True)["Windows"][1])' "$RUNNER_TEMP/releases.json")
+          for attempt in {1..15}; do
+            if [[ "$(curl --max-time 15 -fsSI -o /dev/null -w '%{redirect_url}' https://amanu.me/win.exe)" == "$expected" ]] &&
+              [[ "$(curl --max-time 15 -fsS https://amanu.me/en/ | grep -c 'href="/win.exe"')" == 2 ]] &&
+              [[ "$(curl --max-time 15 -fsS https://amanu.me/ru/ | grep -c 'href="/win.exe"')" == 2 ]]; then
+              echo "Both pages use /win.exe → $expected"
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "::error::Check amanu-windows.timer on reina. Expected $expected"
+          exit 1

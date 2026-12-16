@@ -29,3 +29,24 @@ iPhone и Windows, мобильную ширину и события обеих 
 `scripts/release.sh`; вручную его не редактируют.
 Просмотры считает тот же first-party GoatCounter, что у сайта
 подкаста и CTOdaily; дашборд доступен на `/goatcounter`.
+
+## Ссылки Windows
+
+Обе страницы используют `/win.exe`. На reina каждые 10 минут
+`amanu-windows.timer` запускает `scripts/windows_site.py`. Скрипт проверяет
+стабильный EXE в GitHub Releases, обновляет только `/etc/nginx/amanu-windows.inc`,
+проверяет конфигурацию и перезагружает nginx при изменении адреса.
+Начальный файл для новой установки лежит в `deploy/nginx/`. Не перезаписывайте
+им работающий редирект при выкладке статики.
+
+Скрипт добавляет кнопки Microsoft Store на место двух комментариев
+`<!-- windows-store -->` в каждой локали, когда публичные манифесты US и LV
+содержат ожидаемый установщик 0.6.9 или новее и версия не отстаёт от GitHub.
+При отставании магазина остаётся прямая загрузка. После выкладки статики
+таймер восстановит кнопки в течение следующего цикла.
+
+Для установки скопируйте `scripts/windows_site.py` и `scripts/update-readme-downloads.py`
+в `/usr/local/lib/amanu/`, оба файла `deploy/amanu-windows.*` в `/etc/systemd/system/`.
+После проверки nginx выполните `systemctl daemon-reload`, `systemctl start amanu-windows.service`
+и `systemctl enable --now amanu-windows.timer`. Журнал доступен через
+`journalctl -u amanu-windows.service`.

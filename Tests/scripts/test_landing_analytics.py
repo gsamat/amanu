@@ -42,7 +42,7 @@ global.document = {
   referrer: 'https://example.com/article',
   getElementById() { return null; },
   querySelectorAll(selector) {
-    if (selector !== 'a[href*="/releases/download/"]') throw new Error(selector);
+    if (selector !== 'a[href*="/releases/download/"], a[href="/win.exe"], a[data-store]') throw new Error(selector);
     return links;
   }
 };

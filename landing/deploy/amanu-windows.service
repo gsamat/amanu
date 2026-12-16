@@ -1,0 +1,11 @@
+[Unit]
+Description=Sync Amanu Windows download and check Microsoft Store publication
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /usr/local/lib/amanu/windows_site.py
+TimeoutStartSec=3min
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes

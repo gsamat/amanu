@@ -15,9 +15,11 @@ VERSION_BLOCK = re.compile(
 )
 
 
-def public_downloads(releases):
+def public_downloads(releases, *, windows_only=False):
     downloads = {}
     for platform, prefix in (('macOS', 'v'), ('Windows', 'windows-v')):
+        if windows_only and platform != "Windows":
+            continue
         candidates = []
         for release in releases:
             match = re.fullmatch(re.escape(prefix) + r'(\d+)\.(\d+)\.(\d+)', release['tag_name'])
