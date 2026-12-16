@@ -120,7 +120,7 @@ jobs:
           "available=$($available.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
       - name: Require Azure signing for artifact upload
-        if: inputs.upload_artifact && steps.artifact_signing.outputs.available != 'true'
+        if: (inputs.publish_release || inputs.upload_artifact) && steps.artifact_signing.outputs.available != 'true'
         shell: pwsh
         run: |
           Write-Error "Azure Artifact Signing is required for downloadable Windows release artifacts."
@@ -285,6 +285,27 @@ jobs:
           }
           gh release create $tag @assets --target '${{ github.sha }}' --title "Amanu Windows ${{ env.AMANU_VERSION }}" --notes-file windows/RELEASE_NOTES.md
           if ($LASTEXITCODE -ne 0) { throw "Could not publish Windows release $tag." }
+
+      # Store certification is independent of the GitHub update feed.
+      - name: Validate silent Store setup and all embedded signatures
+        if: steps.artifact_signing.outputs.available == 'true' && (inputs.publish_release || inputs.upload_artifact)
+        shell: pwsh
+        run: |
+          $dir = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/store"
+          $file = "Amanu-$env:AMANU_VERSION-Setup.exe"
+          Copy-Item "$env:RUNNER_TEMP/amanu-release/$file" $dir
+          & windows/scripts/Test-StoreCandidateInstall.ps1 -Installer "$dir/$file" -ReportDirectory $dir.FullName
+          "https://amanu.me/downloads/windows-store/$env:AMANU_VERSION/$file" >> $env:GITHUB_STEP_SUMMARY
+          (Get-FileHash "$dir/$file").Hash >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload validated Microsoft Store candidate
+        if: steps.artifact_signing.outputs.available == 'true' && (inputs.publish_release || inputs.upload_artifact)
+        uses: actions/upload-artifact@v5
+        with:
+          name: Amanu-Store-${{ env.AMANU_VERSION }}-x64
+          path: ${{ runner.temp }}/store/*
+          if-no-files-found: error
+          retention-days: 60
 
       - name: Remove temporary certificate
         if: always() && steps.certificate.outputs.available == 'true'

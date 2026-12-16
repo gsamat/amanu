@@ -99,7 +99,14 @@ internal sealed class RecordingsWindow : Window
 
         tabs.Items.Add(new TabItem { Header = T("Transcript", "Расшифровка"), Content = transcript });
         tabs.Items.Add(new TabItem { Header = T("Speakers", "Участники"), Content = Ui.Scroll(speakers) });
-        tabs.Items.Add(new TabItem { Header = T("Summary", "Саммари"), Content = summary });
+        var summaryPanel = new DockPanel();
+        var report = Ui.Button(T("Report inappropriate AI content…", "Пожаловаться на результат ИИ…"), ReportContent);
+        report.HorizontalAlignment = HorizontalAlignment.Left;
+        report.Margin = new Thickness(8);
+        DockPanel.SetDock(report, Dock.Bottom);
+        summaryPanel.Children.Add(report);
+        summaryPanel.Children.Add(summary);
+        tabs.Items.Add(new TabItem { Header = T("Summary", "Саммари"), Content = summaryPanel });
         engineTabs.SelectionChanged += async (_, args) =>
         {
             if (!updatingChoices && args.Source == engineTabs) await ShowTranscriptAsync();
@@ -425,6 +432,28 @@ internal sealed class RecordingsWindow : Window
         if (audio is null) return;
         runtime.TrackArtifact("session_folder");
         AmanuRuntime.Open(audio);
+    }
+
+    // Never include any meeting data, even in a draft.
+    internal const string ReportUri = "mailto:s@samat.me?subject=Amanu%20Windows%20-%20AI%20content%20report";
+
+    private void ReportContent()
+    {
+        var caption = T("Report inappropriate AI content", "Пожаловаться на результат ИИ");
+        var answer = MessageBox.Show(this, T(
+            "Describe the issue to s@samat.me without personal details. Amanu attaches no recording, transcript or summary. You decide what to send. Open your email app?",
+            "Опишите проблему в письме на s@samat.me без личных данных. Amanu не прикладывает запись, расшифровку или саммари. Вы сами решаете, что отправить. Открыть почту?"),
+            caption, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ReportUri) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            MessageBox.Show(this, T("Could not open email. Please send your report to s@samat.me.",
+                "Не удалось открыть почту. Отправьте жалобу на s@samat.me."), caption);
+        }
     }
 
     private void OpenFolder(Row row)
