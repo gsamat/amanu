@@ -573,6 +573,11 @@ struct SetupTests {
             #expect(menuBar.accessibilityLabel() == "In the menu bar")
             #expect(dock.accessibilityLabel() == "In the Dock")
 
+            dock.performClick(nil)
+            #expect(!Config.dockIcon(), "the first click on a fresh install was swallowed")
+            #expect(Config.menuBarIcon(), "the menu bar went with the Dock")
+            dock.performClick(nil)
+
             menuBar.performClick(nil)
             #expect(!Config.menuBarIcon())
             #expect(Config.dockIcon(), "the Dock went with the menu bar")
@@ -589,8 +594,8 @@ struct SetupTests {
 
     /// The sentence that is the only way back into a program with no icon.
     /// It has to appear exactly when it is true, and to say the two things
-    /// that matter in the order they matter: that recording carries on, and
-    /// how the window is reached.
+    /// that matter in the order they matter: that amanu carries on in the
+    /// background, and how the window is reached.
     @Test("Giving up both icons says how to get the window back")
     func bothIconsOffExplainsItself() {
         #expect(SetupForm.noIconsNote(menuBar: true, dock: true).isEmpty)
@@ -598,7 +603,7 @@ struct SetupTests {
         #expect(SetupForm.noIconsNote(menuBar: true, dock: false).isEmpty)
 
         let note = SetupForm.noIconsNote(menuBar: false, dock: false)
-        #expect(note.contains("keeps recording"))
+        #expect(note.contains("keeps running in the background"))
         #expect(note.contains("open Amanu"))
     }
 

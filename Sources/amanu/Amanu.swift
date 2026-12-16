@@ -492,11 +492,22 @@ final class AppController {
 
         let wanted: NSApplication.ActivationPolicy = Config.dockIcon() ? .regular : .accessory
         guard NSApp.activationPolicy() != wanted else { return }
+        let wasActive = NSApp.isActive, keyWindow = NSApp.keyWindow
+        let windows = NSApp.orderedWindows.filter(\.isVisible)
         NSApp.setActivationPolicy(wanted)
         // Coming back to .regular hands the menu bar to whatever was in front
         // while amanu had no place in the switcher, so its own windows are
         // left in front of an application menu belonging to someone else.
-        if wanted == .regular { NSApp.activate(ignoringOtherApps: true) }
+        // Going .accessory deactivates amanu, and its windows drop behind the
+        // next app as if they had closed — so an app that was in front is put
+        // back in front with its windows in their order, on the next turn,
+        // because the deactivation lands after this call returns.
+        guard wanted == .regular || wasActive else { return }
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            for window in windows.reversed() { window.orderFront(nil) }
+            keyWindow?.makeKey()
+        }
     }
 
     /// Resume processing and optional calendar prompts after setup. Microphone
@@ -1022,13 +1033,23 @@ final class AppController {
         onSetupAvailable?(available)
     }
 
-    /// The Dock icon: show the window, or put it away if amanu was already in
-    /// front and it's sitting there.
+    /// The Dock icon: bring the window up, or put it away if amanu was already
+    /// in front and it's sitting there. Brought up rather than just ordered
+    /// front, because a reopen is always somebody asking.
+    ///
+    /// With no Dock icon the reopen came from opening Amanu again — Spotlight
+    /// leaves amanu active — which only ever means "show me the window". And
+    /// LaunchServices answers that open by putting amanu back in the Dock,
+    /// because the bundle is a regular app that goes accessory at runtime, so
+    /// the policy is set again — first, since going accessory deactivates
+    /// the app and would leave the window behind whatever was in front.
     func toggleWindow(alreadyActive: Bool) {
-        if alreadyActive, window.isVisible {
+        let dock = Config.dockIcon()
+        if !dock { NSApp.setActivationPolicy(.accessory) }
+        if alreadyActive, window.isVisible, dock {
             window.hide()
         } else {
-            window.show()
+            window.bringToFront()
         }
     }
 

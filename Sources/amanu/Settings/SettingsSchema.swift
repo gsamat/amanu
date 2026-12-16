@@ -579,8 +579,8 @@ enum SettingsSchema {
             Entry(["window"],
                   localised("Open the window at launch", "Открывать окно при запуске"),
                   localised(
-                      "The Dock icon opens it either way.",
-                      "Значок в доке открывает его в любом случае."),
+                      "Opening Amanu again opens it either way.",
+                      "Если открыть Amanu ещё раз, окно откроется в любом случае."),
                   .toggle, default: true, needsRestart: true),
             Entry(["on_stop"],
                   localised("Run after each session", "Запускать после каждой встречи"),

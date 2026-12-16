@@ -266,9 +266,13 @@ whole point of the check is that both of them undo.
   leaves ⌘-Tab, while the window you are looking at stays open and usable.
   Turn it on again and confirm the icon comes back.
 - Turn both off. Confirm the line under the box appears, saying amanu keeps
-  recording and how to bring the window back. Close every amanu window, then
-  open Amanu from Spotlight and confirm the status window comes back and
-  `pgrep amanu` still shows the one copy that was already running.
+  running in the background and how to bring the window back. Close every
+  amanu window, then open Amanu from Spotlight and confirm the status window
+  comes back and `pgrep amanu` still shows the one copy that was already
+  running, in front of everything, with no Dock icon (LaunchServices puts it
+  back on every open, and amanu takes it away again). Open it from Spotlight
+  once more, with that window in front, and confirm it stays rather than
+  being put away the way a Dock click would.
 - With both still off, start a recording from the window, quit and relaunch,
   and confirm amanu comes up with no icon anywhere and the setting still off.
   Then put both back on from Settings.

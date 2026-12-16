@@ -922,10 +922,10 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     nonisolated static func noIconsNote(menuBar: Bool, dock: Bool) -> String {
         guard !menuBar, !dock else { return "" }
         return localised(
-            "amanu keeps recording with no icon anywhere. To bring the window back, open Amanu "
-                + "again — from Spotlight, or from Applications.",
-            "amanu продолжит записывать, но её нигде не будет видно. Чтобы вернуть окно, "
-                + "откройте Amanu ещё раз — из Spotlight или из папки «Программы».")
+            "amanu keeps running in the background with no icon anywhere. To bring the window "
+                + "back, open Amanu again — from Spotlight or Applications.",
+            "amanu продолжит работать в фоне, но её нигде не будет видно. Чтобы вернуть окно, "
+                + "откройте Amanu ещё раз — через Spotlight или из папки «Программы».")
     }
 
     /// "18 Aug" — enough to tell this week from last spring, and short enough
@@ -973,10 +973,14 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     ///
     /// One action for both switches, because `Config.update` writes only what
     /// differs: the half nobody touched costs a comparison and leaves the
-    /// file, and its timestamp, alone.
+    /// file, and its timestamp, alone. Both switches are read before either
+    /// is written: a write redraws the form from the file at once, so the
+    /// second switch read after the first write would read its old state —
+    /// which is how the first Dock click on a fresh install was undone.
     @objc private func iconsChanged() {
-        Config.update(path: ["menu_bar_icon"], value: menuBarIcon.state == .on ? nil : false)
-        Config.update(path: ["dock_icon"], value: dockIcon.state == .on ? nil : false)
+        let menuBar = menuBarIcon.state == .on, dock = dockIcon.state == .on
+        Config.update(path: ["menu_bar_icon"], value: menuBar ? nil : false)
+        Config.update(path: ["dock_icon"], value: dock ? nil : false)
     }
 
     @objc private func keepAudioChanged() {
