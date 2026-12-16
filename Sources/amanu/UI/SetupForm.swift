@@ -169,6 +169,15 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     private let keepAudio = NSSwitch()
     private let liveTranscription = NSSwitch()
     private let liveStatus = NSTextField(labelWithString: "")
+    private let liveProvider = NSPopUpButton()
+    private let liveKey = NSSecureTextField()
+    private let liveKeyStatus = NSTextField(labelWithString: "")
+    private let liveKeyLine = NSStackView()
+    private let liveKeyLink = NSButton(title: "", target: nil, action: nil)
+    private let liveChangeKeyButton = NSButton(title: "", target: nil, action: nil)
+    private var replacingLiveKey = false
+    private var liveKeyGeneration = 0
+    private var liveKeyProvider: LiveTranscriptionProvider = Config.liveTranscriptionProvider()
     private let liveModelStore = LiveTranscriptionModelStore()
     /// What the models on this Mac weigh, for the two rows that say so. The
     /// figure in each row's prose is what a download will cost; this is what
@@ -281,12 +290,7 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             content: SetupLayout.box([launchRow, micRow, audioRow, calendarRow])))
 
         var transcription: [NSView] = [transcriptionRows(), languageRow()]
-        // The live transcript is a local streaming model, so on an Intel Mac
-        // there is nothing behind the switch. Left out rather than shown
-        // switched off: an offer that can never be accepted.
-        if Platform.supportsLocalModels {
-            transcription.append(SetupLayout.box([liveTranscriptionRow()]))
-        }
+        transcription.append(SetupLayout.box([liveTranscriptionRow()]))
         form.addArrangedSubview(SetupLayout.section(
             localised("Transcription", "Расшифровка"),
             content: SetupLayout.group(transcription)))
@@ -645,19 +649,94 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         liveStatus.textColor = .secondaryLabelColor
         liveStatus.lineBreakMode = .byTruncatingTail
 
-        return SetupLayout.row(
+        let detailText = Platform.supportsLocalModels
+            ? localised(
+                "Streams live captions locally (Nemotron) or via Google Gemini, OpenAI, or Deepgram "
+                    + "(2 streams: mic + system). The final transcript still uses your main engine.",
+                "Показывает расшифровку в реальном времени локально (Nemotron) или через "
+                    + "Google Gemini, OpenAI или Deepgram (2 потока: микрофон + система). "
+                    + "Итоговую расшифровку делает основной движок.")
+            : localised(
+                "Streams live captions via Google Gemini, OpenAI, or Deepgram "
+                    + "(2 streams: mic + system). The final transcript still uses your main engine.",
+                "Показывает расшифровку в реальном времени через Google Gemini, OpenAI или Deepgram "
+                    + "(2 потока: микрофон + система). Итоговую расшифровку делает основной движок.")
+        let toggleRow = SetupLayout.row(
             leading: liveTranscription,
             title: SetupLayout.title(localised(
                 "I want a live transcript during meetings",
                 "Показывать расшифровку прямо во время встречи")),
-            detail: SetupLayout.detail(
-                localised(
-                    "A 600 MB NVIDIA model downloads once. Nothing leaves this Mac, "
-                        + "and the final transcript is still parakeet's.",
-                    "Один раз скачается модель NVIDIA, 600 МБ. С мака ничего не уходит, "
-                        + "итоговую расшифровку всё равно делает parakeet."),
-                lines: 2, width: 520),
+            detail: SetupLayout.detail(detailText, lines: 2, width: 520),
             trailing: [liveStatus])
+
+        let providerMenu = NSMenu()
+        for provider in LiveTranscriptionProvider.available() {
+            let item = NSMenuItem(title: provider.menuTitle, action: nil, keyEquivalent: "")
+            item.representedObject = provider.rawValue
+            providerMenu.addItem(item)
+        }
+        liveProvider.menu = providerMenu
+        liveProvider.target = self
+        liveProvider.action = #selector(liveProviderChanged)
+        liveProvider.identifier = NSUserInterfaceItemIdentifier("transcription.live.provider")
+        liveProvider.setAccessibilityLabel(localised("Live transcript provider", "Провайдер расшифровки на лету"))
+
+        liveKeyLink.title = localised("Get a key", "Получить ключ")
+        liveKeyLink.bezelStyle = .inline
+        liveKeyLink.isBordered = false
+        liveKeyLink.font = SetupLayout.statusFont
+        liveKeyLink.contentTintColor = .linkColor
+        liveKeyLink.target = self
+        liveKeyLink.action = #selector(openLiveKeyPage)
+        liveKeyLink.identifier = NSUserInterfaceItemIdentifier("transcription.live.get-key")
+
+        liveChangeKeyButton.title = localised("Change key", "Сменить ключ")
+        liveChangeKeyButton.bezelStyle = .inline
+        liveChangeKeyButton.isBordered = false
+        liveChangeKeyButton.font = SetupLayout.statusFont
+        liveChangeKeyButton.contentTintColor = .linkColor
+        liveChangeKeyButton.target = self
+        liveChangeKeyButton.action = #selector(changeLiveKeyClicked)
+        liveChangeKeyButton.identifier = NSUserInterfaceItemIdentifier("transcription.live.change-key")
+
+        let pickerLine = NSStackView(views: [liveProvider, liveKeyLink, liveChangeKeyButton, NSView()])
+        pickerLine.orientation = .horizontal
+        pickerLine.alignment = .centerY
+        pickerLine.spacing = 10
+
+        liveKey.placeholderString = localised("paste key", "вставьте ключ")
+        liveKey.identifier = NSUserInterfaceItemIdentifier("transcription.live.key")
+        liveKeyStatus.identifier = NSUserInterfaceItemIdentifier("transcription.live.key.status")
+        liveKey.font = SetupLayout.detailFont
+        liveKey.delegate = self
+        liveKey.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        liveKeyStatus.font = SetupLayout.statusFont
+        liveKeyStatus.textColor = .secondaryLabelColor
+        liveKeyStatus.lineBreakMode = .byWordWrapping
+        liveKeyStatus.maximumNumberOfLines = 2
+
+        liveKeyLine.orientation = .horizontal
+        liveKeyLine.alignment = .centerY
+        liveKeyLine.spacing = 10
+        liveKeyLine.setViews([liveKey, liveKeyStatus, NSView()], in: .leading)
+
+        let controls = NSStackView(views: [pickerLine, liveKeyLine])
+        controls.orientation = .vertical
+        controls.alignment = .leading
+        controls.spacing = 8
+        controls.edgeInsets = NSEdgeInsets(top: 0, left: 58, bottom: 13, right: 14)
+        for subview in controls.arrangedSubviews {
+            subview.widthAnchor.constraint(equalTo: controls.widthAnchor, constant: -72).isActive = true
+        }
+
+        let block = NSStackView(views: [toggleRow, controls])
+        block.orientation = .vertical
+        block.alignment = .leading
+        block.spacing = 0
+        for row in block.arrangedSubviews {
+            row.widthAnchor.constraint(equalTo: block.widthAnchor).isActive = true
+        }
+        return block
     }
 
     /// Where the recordings live, and the one thing worth saying about the
@@ -1094,15 +1173,64 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
 
     @objc private func liveTranscriptionToggled() {
         let enabled = liveTranscription.state == .on
+        var provider = Config.liveTranscriptionProvider()
+        if enabled, provider == .local, !Platform.supportsLocalModels,
+           let raw = liveProvider.selectedItem?.representedObject as? String,
+           let selected = LiveTranscriptionProvider(rawValue: raw), selected.isCloud {
+            provider = selected
+            Config.update(path: ["live_transcription", "provider"], value: selected.rawValue)
+        }
         Config.update(path: ["live_transcription", "enabled"], value: enabled ? true : nil)
         if enabled {
-            downloadLiveModel()
+            if provider == .local {
+                downloadLiveModel()
+            } else {
+                refresh()
+            }
         } else {
             liveDownloadTask?.cancel()
             liveDownloadTask = nil
             liveDownloading = false
             refresh()
         }
+    }
+
+    @objc private func liveProviderChanged() {
+        guard let raw = liveProvider.selectedItem?.representedObject as? String,
+              let chosen = LiveTranscriptionProvider(rawValue: raw)
+        else { return }
+        liveKeyGeneration += 1
+        liveKeyProvider = chosen
+        replacingLiveKey = false
+        liveKey.stringValue = ""
+        liveKeyStatus.stringValue = ""
+        let defaultProvider = Config.defaultString(.liveTranscriptionProvider)
+        Config.update(
+            path: ["live_transcription", "provider"],
+            value: chosen.rawValue == defaultProvider ? nil : chosen.rawValue)
+        if chosen != .local {
+            liveDownloadTask?.cancel()
+            liveDownloadTask = nil
+            liveDownloading = false
+            refresh()
+        } else if Config.liveTranscriptionEnabled() {
+            downloadLiveModel()
+        } else {
+            refresh()
+        }
+    }
+
+    @objc private func openLiveKeyPage() {
+        guard let raw = Config.liveTranscriptionProvider().keyPageURL,
+              let url = URL(string: raw)
+        else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func changeLiveKeyClicked() {
+        replacingLiveKey = true
+        refresh()
+        view.window?.makeFirstResponder(liveKey)
     }
 
     private func downloadLiveModel() {
@@ -1122,7 +1250,10 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             do {
                 _ = try await liveModelStore.download(language: prompt) { [weak self] fraction in
                     Task { @MainActor in
-                        self?.liveStatus.stringValue = localised(
+                        guard let self, self.liveDownloading,
+                              Config.liveTranscriptionProvider() == .local
+                        else { return }
+                        self.liveStatus.stringValue = localised(
                             "downloading — \(Int(fraction * 100))% of about 600 MB",
                             "скачивание — \(Int(fraction * 100))% из примерно 600 МБ")
                     }
@@ -1508,6 +1639,7 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             return
         }
         if field === cloudKey { Task { await saveCloudKey() } }
+        if field === liveKey { Task { await saveLiveKey() } }
         if field === summaryKey { Task { await saveSummaryKey() } }
         let summaryPaths: [(NSTextField, Config.Key)] = [
             (summaryOpenAIBaseURL, .summaryOpenAIBaseURL),
@@ -1555,7 +1687,7 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         doCommandBy selector: Selector
     ) -> Bool {
         guard selector == #selector(NSResponder.insertNewline(_:)),
-              control === cloudKey || control === summaryKey
+              control === cloudKey || control === liveKey || control === summaryKey
                 || control === customLanguage
                 || control === summaryOpenAIBaseURL || control === summaryOpenAIModel
                 || control === summaryOllamaBaseURL || control === summaryOllamaModel
@@ -1724,6 +1856,50 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         pendingProvider = nil
         cloudSwitch.state = .on
         commitTranscription()
+    }
+
+    func saveLiveKey() async {
+        let target = liveKeyProvider
+        guard target.isCloud,
+              let slot = Credentials.liveSlot(for: target, in: Config.raw())
+        else { return }
+        let key = liveKey.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        guard slot.isAmanus else {
+            liveKeyStatus.stringValue = Credentials.notOursToWrite(slot)
+            return
+        }
+        liveKeyGeneration += 1
+        let generation = liveKeyGeneration
+        liveKeyStatus.stringValue = Self.checkingKey
+
+        let service: Credentials.Check.Service = switch target {
+        case .gemini: .gemini
+        case .openai: .openAI(baseURL: "https://api.openai.com/v1")
+        case .deepgram: .deepgram
+        case .local: .gemini
+        }
+        let verdict = await checkKey(Credentials.Check(service: service, key: key))
+        guard generation == liveKeyGeneration, liveKeyProvider == target else { return }
+        guard verdict == .works else {
+            liveKeyStatus.stringValue = verdict.sentence(
+                keepingSaved: Credentials.hasLiveKey(for: target))
+            return
+        }
+        do {
+            try Credentials.writeSecret(key, to: slot.path)
+        } catch {
+            liveKeyStatus.stringValue =
+                localised("couldn't save the key: ", "не удалось сохранить ключ: ") + "\(error)"
+            return
+        }
+        liveKey.stringValue = ""
+        liveKeyStatus.stringValue = verdict.sentence(keepingSaved: true)
+        replacingLiveKey = false
+        // Notify SettingsApplier so an active recording waiting on a missing
+        // key starts live captions immediately without requiring a toggle.
+        NotificationCenter.default.post(name: Config.didChange, object: nil)
+        refresh()
     }
 
     /// The same order as the cloud key, into the slot the summary actually
@@ -1943,19 +2119,70 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         refreshLanguage()
         keepAudio.state = Config.keepAudio() ? .on : .off
 
-        liveTranscription.state = Config.liveTranscriptionEnabled() ? .on : .off
-        let livePrompt = LiveTranscriptionLanguage.prompt(for: Config.transcriptionLanguageHint())
-        if liveModelStore.isReady(language: livePrompt) {
-            liveStatus.stringValue = Self.downloaded(modelStorage.liveModel())
-            liveStatus.textColor = .systemGreen
-        } else if !liveDownloading, Config.liveTranscriptionEnabled(), liveStatus.stringValue.isEmpty {
-            liveStatus.stringValue = localised(
-                "about 600 MB — downloads when switched on",
-                "около 600 МБ — скачается при включении")
-            liveStatus.textColor = .secondaryLabelColor
-        } else if !Config.liveTranscriptionEnabled() {
-            liveStatus.stringValue = localised("optional", "по желанию")
-            liveStatus.textColor = .secondaryLabelColor
+        let liveOn = Config.liveTranscriptionEnabled()
+        let selectedLiveProvider = Config.liveTranscriptionProvider()
+        let effectiveFormProvider: LiveTranscriptionProvider =
+            (selectedLiveProvider == .local && !Platform.supportsLocalModels)
+            ? (LiveTranscriptionProvider.available().first ?? .gemini)
+            : selectedLiveProvider
+        if effectiveFormProvider != liveKeyProvider {
+            liveKeyGeneration += 1
+            liveKeyProvider = effectiveFormProvider
+            replacingLiveKey = false
+            liveKey.stringValue = ""
+            liveKeyStatus.stringValue = ""
+        }
+        liveTranscription.state = liveOn ? .on : .off
+        if let index = liveProvider.itemArray.firstIndex(where: {
+            ($0.representedObject as? String) == effectiveFormProvider.rawValue
+        }) {
+            liveProvider.selectItem(at: index)
+        }
+        if effectiveFormProvider == .local {
+            liveKeyLink.isHidden = true
+            liveChangeKeyButton.isHidden = true
+            liveKeyLine.isHidden = true
+            let livePrompt = LiveTranscriptionLanguage.prompt(for: Config.transcriptionLanguageHint())
+            if liveModelStore.isReady(language: livePrompt) {
+                liveStatus.stringValue = Self.downloaded(modelStorage.liveModel())
+                liveStatus.textColor = .systemGreen
+            } else if !liveDownloading, liveOn {
+                liveStatus.stringValue = localised(
+                    "about 600 MB — downloads when switched on",
+                    "около 600 МБ — скачается при включении")
+                liveStatus.textColor = .secondaryLabelColor
+            } else if !liveOn {
+                liveStatus.stringValue = localised("optional", "по желанию")
+                liveStatus.textColor = .secondaryLabelColor
+            }
+        } else {
+            let hasKey = Credentials.hasLiveKey(for: effectiveFormProvider)
+            let fromEnv = Credentials.liveKeyFromEnvironment(for: effectiveFormProvider)
+            if !hasKey || fromEnv { replacingLiveKey = false }
+            liveKeyLink.isHidden = false
+            liveChangeKeyButton.isHidden = !hasKey || fromEnv
+            liveKeyLine.isHidden = (hasKey && !replacingLiveKey) || fromEnv
+            liveKey.placeholderString = effectiveFormProvider == .openai
+                ? localised("sk-…", "sk-…")
+                : localised("paste key", "вставьте ключ")
+            if liveKeyStatus.stringValue == Self.checkingKey {
+                liveKeyStatus.stringValue = ""
+            }
+            if fromEnv {
+                liveStatus.stringValue = localised("from environment", "из переменной среды")
+                liveStatus.textColor = .systemGreen
+            } else if hasKey {
+                liveStatus.stringValue = effectiveFormProvider == .openai
+                    ? localised("uses OpenAI key", "использует ключ OpenAI")
+                    : localised("key saved", "ключ сохранён")
+                liveStatus.textColor = .systemGreen
+            } else if liveOn {
+                liveStatus.stringValue = localised("key needed", "нужен ключ")
+                liveStatus.textColor = .systemOrange
+            } else {
+                liveStatus.stringValue = localised("optional", "по желанию")
+                liveStatus.textColor = .secondaryLabelColor
+            }
         }
 
         recordingsPath.stringValue = Home.current.abbreviating(
@@ -2152,6 +2379,9 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     var progress: SetupProgress {
         let prompt = LiveTranscriptionLanguage.prompt(for: Config.transcriptionLanguageHint())
         let live = Config.liveTranscriptionEnabled()
+        let selectedLive = Config.liveTranscriptionProvider()
+        let liveLocal = live && selectedLive == .local
+        let liveKeyMissing = live && selectedLive.isCloud && !Credentials.hasLiveKey(for: selectedLive)
         return SetupProgress(SetupProgress.Machine(
             loginItem: LoginItem.status(),
             microphone: SetupPermissions.microphone(),
@@ -2160,9 +2390,10 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
                 ? transcriptionChoice.localEngine : nil,
             localModelDownloading: parakeetDownload != nil || whisperDownloadTask != nil
                 || gigaAMDownloadTask != nil,
-            liveModelWanted: live,
-            liveModelReady: live && liveModelStore.isReady(language: prompt),
+            liveModelWanted: liveLocal,
+            liveModelReady: liveLocal && liveModelStore.isReady(language: prompt),
             liveModelDownloading: liveDownloading,
+            liveKeyMissing: liveKeyMissing,
             summaryToolMissing: chosenSummaryIsMissing))
     }
 

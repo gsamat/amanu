@@ -26,6 +26,21 @@ actor LiveTranscriptionCoordinator {
         let isEnabled: Bool
         let entries: [LiveTranscriptState.Entry]
         let status: Status
+        let provider: LiveTranscriptionProvider
+
+        init(
+            isRecording: Bool,
+            isEnabled: Bool,
+            entries: [LiveTranscriptState.Entry],
+            status: Status,
+            provider: LiveTranscriptionProvider = .local
+        ) {
+            self.isRecording = isRecording
+            self.isEnabled = isEnabled
+            self.entries = entries
+            self.status = status
+            self.provider = provider
+        }
     }
 
     struct SessionSinks: Sendable {
@@ -43,8 +58,10 @@ actor LiveTranscriptionCoordinator {
     }
 
     private let modelStore: LiveTranscriptionModelStore
+    private let webSocketFactory: LiveWebSocketFactory
     private var transcript = LiveTranscriptState()
     private var status: Status = .idle
+    private var activeProvider: LiveTranscriptionProvider = .local
     private var isRecording = false
     private var startedAt = Date()
     private var update: (@Sendable (Snapshot) -> Void)?
@@ -57,6 +74,7 @@ actor LiveTranscriptionCoordinator {
     /// where an utterance ended, so the pause is what ends it here.
     private var partials = CumulativePartials()
     private var silentSeconds: [Source: Double] = [:]
+    private var pendingCloudCommit: Set<Source> = []
     /// Set by the engine's callback the moment it decodes something, and read
     /// by the consumer that fed it. Both run outside this actor, and a hop
     /// through it would arrive after the audio it belongs to had been counted.
@@ -71,11 +89,17 @@ actor LiveTranscriptionCoordinator {
     private var consumerTasks: [Task<Void, Never>] = []
     private var continuations: [AsyncStream<AudioPacket>.Continuation] = []
     private var managers: [Source: StreamingNemotronMultilingualAsrManager] = [:]
+    private var cloudStreams: [Source: CloudLiveStream] = [:]
+    private var connectingCloudStreams: [CloudLiveStream] = []
     private var sharedModels: SharedNemotronMultilingualModels?
     private var sharedModelsVariant: URL?
 
-    init(modelStore: LiveTranscriptionModelStore = .init()) {
+    init(
+        modelStore: LiveTranscriptionModelStore = .init(),
+        webSocketFactory: @escaping LiveWebSocketFactory = URLSessionLiveWebSocket.make
+    ) {
         self.modelStore = modelStore
+        self.webSocketFactory = webSocketFactory
     }
 
     var snapshot: Snapshot {
@@ -83,42 +107,94 @@ actor LiveTranscriptionCoordinator {
             isRecording: isRecording,
             isEnabled: transcript.isEnabled,
             entries: LiveEchoFilter.visibleEntries(transcript.entries),
-            status: status
+            status: status,
+            provider: activeProvider
         )
     }
 
     func beginRecording(
         enabled: Bool,
         language: String,
+        provider: LiveTranscriptionProvider = .local,
+        model: String? = nil,
+        apiKey: String? = nil,
         update: @escaping @Sendable (Snapshot) -> Void,
         attach: @escaping @Sendable (SessionSinks?) -> Void
     ) {
         stopPipeline(releaseSharedModels: true)
         self.update = update
         self.attach = attach
+        activeProvider = provider
         startedAt = Date()
         isRecording = true
         status = enabled ? .loading : .paused
         let epoch = transcript.beginRecording(enabled: enabled)
         publish()
         guard enabled else { return }
-        startPipeline(language: language, epoch: epoch)
+        startPipeline(language: language, provider: provider, model: model, apiKey: apiKey, epoch: epoch)
     }
 
     /// The caller detaches the old sinks before calling this, so no audio can
     /// enter a closing epoch; new sinks arrive through `attach` once the model
     /// is loaded and consuming.
-    func setEnabled(_ enabled: Bool, language: String) {
+    func setEnabled(
+        _ enabled: Bool,
+        language: String,
+        provider: LiveTranscriptionProvider = .local,
+        model: String? = nil,
+        apiKey: String? = nil
+    ) {
         guard isRecording else { return }
-        stopPipeline(releaseSharedModels: false)
-        let epoch = transcript.setEnabled(enabled)
+        let providerChanged = provider != activeProvider
+        stopPipeline(releaseSharedModels: providerChanged && provider != .local)
+        activeProvider = provider
+        let epoch: Int
+        if enabled && transcript.isEnabled {
+            // Always advance the epoch when replacing an already-running
+            // pipeline (provider, model, or key change) so late callbacks from
+            // the closing stream cannot race with or fail the new one.
+            epoch = transcript.restartEpoch()
+        } else {
+            epoch = transcript.setEnabled(enabled)
+        }
         status = enabled ? .loading : .paused
         publish()
         guard enabled else { return }
-        startPipeline(language: language, epoch: epoch)
+        startPipeline(language: language, provider: provider, model: model, apiKey: apiKey, epoch: epoch)
     }
 
     func finishRecording() async {
+        // Stop feeding new audio immediately. If cloud streams are active,
+        // briefly drain their final server events before freezing the epoch so
+        // the last spoken words survive behind "Show transcript". Connecting
+        // sockets close immediately so Stop can never stall on a bad network.
+        pendingSinks = nil
+        attach?(nil)
+        let activeCloud = Array(cloudStreams.values)
+        let inFlightCloud = connectingCloudStreams
+        cloudStreams.removeAll(keepingCapacity: false)
+        connectingCloudStreams.removeAll(keepingCapacity: false)
+
+        let oldLoad = loadTask
+        oldLoad?.cancel()
+        loadTask = nil
+        continuations.forEach { $0.finish() }
+        continuations.removeAll(keepingCapacity: false)
+        let oldConsumers = consumerTasks
+        consumerTasks.forEach { $0.cancel() }
+        consumerTasks.removeAll(keepingCapacity: false)
+        let oldManagers = Array(managers.values)
+        managers.removeAll(keepingCapacity: false)
+
+        for stream in inFlightCloud { await stream.close() }
+        if !activeCloud.isEmpty {
+            await withTaskGroup(of: Void.self) { group in
+                for stream in activeCloud {
+                    group.addTask { await stream.drainAndClose() }
+                }
+            }
+        }
+
         transcript.finishRecording()
         isRecording = false
         status = .idle
@@ -129,13 +205,9 @@ actor LiveTranscriptionCoordinator {
         update = nil
         attach = nil
 
-        // In contrast to a temporary toggle, meeting stop is a hard memory
-        // boundary: wait for an in-progress preload and both managers to let
-        // go before the canonical Parakeet job is allowed to start.
-        let detached = detachPipeline()
-        await detached.load?.value
-        for task in detached.consumers { await task.value }
-        for manager in detached.managers { await manager.cleanup() }
+        await oldLoad?.value
+        for task in oldConsumers { await task.value }
+        for manager in oldManagers { await manager.cleanup() }
         sharedModels = nil
         sharedModelsVariant = nil
     }
@@ -147,15 +219,32 @@ actor LiveTranscriptionCoordinator {
     /// which used to be reported as "your Mac couldn't keep up" before a
     /// single word had been transcribed. The recorders start feeding the
     /// queues at the moment the model starts consuming them, and not before.
-    private func startPipeline(language: String, epoch: Int) {
-        guard modelStore.isReady(language: language) else {
+    private func startPipeline(
+        language: String,
+        provider: LiveTranscriptionProvider,
+        model: String?,
+        apiKey: String?,
+        epoch: Int
+    ) {
+        let localLanguage = LiveTranscriptionLanguage.prompt(for: language)
+        if provider == .local, !modelStore.isReady(language: localLanguage) {
             status = .modelMissing
             publish()
+            return
+        }
+        if provider.isCloud, let reason = Config.unreadableReason {
+            fail(Config.Unreadable(reason: reason).description, epoch: epoch)
+            return
+        }
+        let resolvedKey = provider.isCloud ? (apiKey ?? provider.apiKey()) : nil
+        if provider.isCloud, (resolvedKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            fail(CloudLiveError.missingAPIKey(provider).localizedDescription, epoch: epoch)
             return
         }
         drops.removeAll(keepingCapacity: true)
         partials.reset()
         silentSeconds.removeAll(keepingCapacity: true)
+        pendingCloudCommit.removeAll(keepingCapacity: true)
         decodedSomething = [
             .mic: .init(initialState: false),
             .system: .init(initialState: false),
@@ -175,14 +264,27 @@ actor LiveTranscriptionCoordinator {
         pendingSinks = SessionSinks(
             mic: makeSink(continuation: micPair.continuation, epoch: epoch),
             system: makeSink(continuation: systemPair.continuation, epoch: epoch))
+        let resolvedModel = model ?? provider.configuredModel()
         loadTask = Task { [weak self] in
             guard let self else { return }
-            await self.loadAndConsume(
-                mic: micPair.stream,
-                system: systemPair.stream,
-                language: language,
-                epoch: epoch
-            )
+            if provider == .local {
+                await self.loadAndConsume(
+                    mic: micPair.stream,
+                    system: systemPair.stream,
+                    language: localLanguage,
+                    epoch: epoch
+                )
+            } else {
+                await self.connectAndConsumeCloud(
+                    mic: micPair.stream,
+                    system: systemPair.stream,
+                    provider: provider,
+                    model: resolvedModel,
+                    apiKey: resolvedKey ?? "",
+                    language: language,
+                    epoch: epoch
+                )
+            }
         }
     }
 
@@ -257,6 +359,147 @@ actor LiveTranscriptionCoordinator {
         } catch {
             fail(error.localizedDescription, epoch: epoch)
         }
+    }
+
+    private func connectAndConsumeCloud(
+        mic: AsyncStream<AudioPacket>,
+        system: AsyncStream<AudioPacket>,
+        provider: LiveTranscriptionProvider,
+        model: String,
+        apiKey: String,
+        language: String,
+        epoch: Int
+    ) async {
+        var opened: [CloudLiveStream] = []
+        do {
+            let micStream = try CloudLiveStream(
+                provider: provider, model: model, apiKey: apiKey, language: language,
+                webSocketFactory: webSocketFactory)
+            opened.append(micStream)
+            let systemStream = try CloudLiveStream(
+                provider: provider, model: model, apiKey: apiKey, language: language,
+                webSocketFactory: webSocketFactory)
+            opened.append(systemStream)
+            connectingCloudStreams.append(contentsOf: opened)
+
+            let micPulse = decodedSomething[.mic]
+            let systemPulse = decodedSomething[.system]
+            let micEvent: @Sendable (LiveStreamEvent) async -> Void = { [weak self] event in
+                micPulse?.withLock { $0 = true }
+                await self?.receivedCloud(event, from: .mic, epoch: epoch)
+            }
+            let micError: @Sendable (Error) async -> Void = { [weak self] error in
+                await self?.fail(error.localizedDescription, epoch: epoch)
+            }
+            let systemEvent: @Sendable (LiveStreamEvent) async -> Void = { [weak self] event in
+                systemPulse?.withLock { $0 = true }
+                await self?.receivedCloud(event, from: .system, epoch: epoch)
+            }
+            let systemError: @Sendable (Error) async -> Void = { [weak self] error in
+                await self?.fail(error.localizedDescription, epoch: epoch)
+            }
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    try await micStream.start(onEvent: micEvent, onError: micError)
+                }
+                group.addTask {
+                    try await systemStream.start(onEvent: systemEvent, onError: systemError)
+                }
+                try await group.waitForAll()
+            }
+
+            connectingCloudStreams.removeAll { candidate in
+                opened.contains { $0 === candidate }
+            }
+            guard !Task.isCancelled, transcript.epoch == epoch, transcript.isEnabled else {
+                for stream in opened { await stream.close() }
+                return
+            }
+
+            cloudStreams = [.mic: micStream, .system: systemStream]
+            consumerTasks = [
+                consumeCloud(
+                    mic, from: .mic, with: micStream,
+                    spoken: micPulse, epoch: epoch),
+                consumeCloud(
+                    system, from: .system, with: systemStream,
+                    spoken: systemPulse, epoch: epoch),
+            ]
+            status = .live
+            publish()
+            if let sinks = pendingSinks {
+                pendingSinks = nil
+                attach?(sinks)
+            }
+        } catch is CancellationError {
+            connectingCloudStreams.removeAll { candidate in
+                opened.contains { $0 === candidate }
+            }
+            for stream in opened { await stream.close() }
+            return
+        } catch {
+            connectingCloudStreams.removeAll { candidate in
+                opened.contains { $0 === candidate }
+            }
+            for stream in opened { await stream.close() }
+            fail(error.localizedDescription, epoch: epoch)
+        }
+    }
+
+    nonisolated private func consumeCloud(
+        _ stream: AsyncStream<AudioPacket>,
+        from source: Source,
+        with cloud: CloudLiveStream,
+        spoken pulse: OSAllocatedUnfairLock<Bool>?,
+        epoch: Int
+    ) -> Task<Void, Never> {
+        let tracksPause = cloud.commitsOnPause
+        return Task { [weak self] in
+            do {
+                for await packet in stream {
+                    guard !Task.isCancelled else { return }
+                    let seconds = Double(packet.buffer.frameLength)
+                        / packet.buffer.format.sampleRate
+                    try await cloud.send(packet.buffer)
+                    guard tracksPause else { continue }
+                    let spoken = pulse?.withLock { decoded -> Bool in
+                        defer { decoded = false }
+                        return decoded
+                    } ?? false
+                    await self?.decoded(
+                        seconds: seconds, spoken: spoken, from: source, epoch: epoch)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                await self?.fail(error.localizedDescription, epoch: epoch)
+            }
+        }
+    }
+
+    private func receivedCloud(_ event: LiveStreamEvent, from source: Source, epoch: Int) {
+        guard transcript.epoch == epoch else { return }
+        let milliseconds = Int(Date().timeIntervalSince(startedAt) * 1000)
+        switch event {
+        case .partial(let text):
+            pendingCloudCommit.remove(source)
+            transcript.applyPartial(
+                speaker: source.speaker, text: text, startMilliseconds: milliseconds, epoch: epoch)
+        case .final(let text):
+            silentSeconds[source] = 0
+            pendingCloudCommit.remove(source)
+            transcript.applyFinal(
+                speaker: source.speaker, text: text, startMilliseconds: milliseconds, epoch: epoch)
+        case .segmentEnded:
+            silentSeconds[source] = 0
+            pendingCloudCommit.remove(source)
+            _ = transcript.endSegment(speaker: source.speaker, epoch: epoch)
+        case .retractProvisional:
+            silentSeconds[source] = 0
+            pendingCloudCommit.remove(source)
+            _ = transcript.retractProvisional(speaker: source.speaker, epoch: epoch)
+        }
+        publish()
     }
 
     private func installCallback(
@@ -347,7 +590,31 @@ actor LiveTranscriptionCoordinator {
     /// Closes the block and asks the engine to commit, which clears the
     /// accumulation the next block would otherwise be appended to — the whole
     /// meeting decoded again on every chunk, into one paragraph per speaker.
+    private static let idleBufferClearInterval: Double = 10
+
     private func endSegment(on source: Source, epoch: Int) async {
+        if let cloud = cloudStreams[source], cloud.commitsOnPause {
+            if transcript.hasProvisional(speaker: source.speaker, epoch: epoch) {
+                guard !pendingCloudCommit.contains(source) else { return }
+                pendingCloudCommit.insert(source)
+                silentSeconds[source] = 0
+                do {
+                    let committed = try await cloud.commitPause()
+                    if !committed { pendingCloudCommit.remove(source) }
+                } catch is CancellationError {
+                    pendingCloudCommit.remove(source)
+                } catch {
+                    pendingCloudCommit.remove(source)
+                    fail(error.localizedDescription, epoch: epoch)
+                }
+            } else if (silentSeconds[source] ?? 0) >= Self.idleBufferClearInterval {
+                // Keep a quiet track from accumulating minutes of silent PCM
+                // inside OpenAI's server-side input buffer.
+                silentSeconds[source] = 0
+                await cloud.clearIdleBuffer()
+            }
+            return
+        }
         guard transcript.endSegment(speaker: source.speaker, epoch: epoch) else { return }
         partials.close(source.speaker)
         publish()
@@ -392,8 +659,10 @@ actor LiveTranscriptionCoordinator {
         let detached = detachPipeline()
         let oldConsumers = detached.consumers
         let oldManagers = detached.managers
-        if !oldManagers.isEmpty {
+        let oldCloud = detached.cloudStreams
+        if !oldManagers.isEmpty || !oldCloud.isEmpty {
             Task {
+                for stream in oldCloud { await stream.close() }
                 for task in oldConsumers { await task.value }
                 for manager in oldManagers { await manager.cleanup() }
             }
@@ -407,7 +676,8 @@ actor LiveTranscriptionCoordinator {
     private func detachPipeline() -> (
         load: Task<Void, Never>?,
         consumers: [Task<Void, Never>],
-        managers: [StreamingNemotronMultilingualAsrManager]
+        managers: [StreamingNemotronMultilingualAsrManager],
+        cloudStreams: [CloudLiveStream]
     ) {
         let oldLoad = loadTask
         oldLoad?.cancel()
@@ -419,7 +689,10 @@ actor LiveTranscriptionCoordinator {
         consumerTasks.removeAll(keepingCapacity: false)
         let oldManagers = Array(managers.values)
         managers.removeAll(keepingCapacity: false)
-        return (oldLoad, oldConsumers, oldManagers)
+        let oldCloud = Array(cloudStreams.values) + connectingCloudStreams
+        cloudStreams.removeAll(keepingCapacity: false)
+        connectingCloudStreams.removeAll(keepingCapacity: false)
+        return (oldLoad, oldConsumers, oldManagers, oldCloud)
     }
 
     private func publish() {

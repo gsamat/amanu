@@ -54,6 +54,7 @@ enum AnalyticsCatalogue {
         case arch
         case interfaceLanguage = "interface_language"
         case liveTranscription = "live_transcription"
+        case liveTranscriptionProvider = "live_transcription_provider"
         case speakerNames = "speaker_names"
         case autoRecord = "auto_record"
         case transcriptionEngine = "transcription_engine"
@@ -73,6 +74,7 @@ enum AnalyticsCatalogue {
             .arch: Platform.supportsLocalModels ? "arm64" : "x86_64",
             .interfaceLanguage: InterfaceLanguage.current.rawValue,
             .liveTranscription: Config.liveTranscriptionEnabled(),
+            .liveTranscriptionProvider: Config.liveTranscriptionProvider().rawValue,
             .speakerNames: Config.speakerNames().enabled,
             .autoRecord: autoRecordShape(Config.autoRecord()),
             .transcriptionEngine: Config.transcriptionEngine(),
@@ -102,6 +104,7 @@ enum AnalyticsCatalogue {
             "transcription_engine": engines,
             "backend": backends, "summary_backend": backends, "speaker_names_backend": backends,
             "transcription_cloud_provider": ["assemblyai", "openai", "elevenlabs"],
+            "live_transcription_provider": LiveTranscriptionProvider.allCases.map(\.rawValue),
             "trigger": ["manual", "mic-activity", "calendar"],
             "model": [
                 "parakeet-v3", "parakeet-v2", "gpt-4o-transcribe-diarize", "universal",

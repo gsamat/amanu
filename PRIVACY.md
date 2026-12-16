@@ -10,9 +10,12 @@ choose.
 - Recording is local. Microphone audio, system audio, and optional live
   transcription are captured and stored on your computer.
 - Parakeet, Whisper, and GigaAM transcription run locally. The optional live
-  transcript uses a separate local streaming model on both platforms. Ollama
-  summaries run locally when its Base URL is localhost/loopback; another host
-  receives the summary input.
+  transcript runs locally by default via a separate streaming model on both
+  platforms; on macOS, if you explicitly choose Google Gemini, OpenAI, or
+  Deepgram as the live provider, Amanu streams live microphone and system audio
+  over WebSockets to that provider while recording. Ollama summaries run locally
+  when its Base URL is localhost/loopback; another host receives the summary
+  input.
 - If you enable AssemblyAI, OpenAI, or ElevenLabs transcription, Amanu uploads
   the meeting audio to that provider.
 - If you select Claude Code, Codex, Anthropic, or OpenAI for summaries or

@@ -22,6 +22,7 @@ struct SetupProgress: Equatable {
         var liveModelWanted = false
         var liveModelReady = false
         var liveModelDownloading = false
+        var liveKeyMissing = false
         /// Summaries are on and whatever was chosen to write them isn't here.
         var summaryToolMissing = false
     }
@@ -51,6 +52,7 @@ struct SetupProgress: Equatable {
         /// waiting for Whisper was told parakeet was missing.
         case localModel(String)
         case liveModel
+        case liveKey
         /// Summaries are on, and whatever was chosen to write them isn't here.
         case summaryTool
 
@@ -66,6 +68,8 @@ struct SetupProgress: Equatable {
             case .localModel(let engine): return SetupProgress.modelName(engine)
             case .liveModel:
                 return localised("live model", "модель для расшифровки на лету")
+            case .liveKey:
+                return localised("live API key", "ключ для расшифровки на лету")
             case .summaryTool:
                 return localised("something to summarise with", "чем писать саммари")
             }
@@ -93,6 +97,7 @@ struct SetupProgress: Equatable {
         if machine.systemAudio != .heard { left.append(.systemAudio) }
         if let engine = machine.missingLocalModel { left.append(.localModel(engine)) }
         if machine.liveModelWanted, !machine.liveModelReady { left.append(.liveModel) }
+        if machine.liveKeyMissing { left.append(.liveKey) }
         // The window used to say everything was granted while the card it had
         // chosen to write the summaries said "not here" three inches above.
         if machine.summaryToolMissing { left.append(.summaryTool) }

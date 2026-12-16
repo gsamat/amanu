@@ -172,10 +172,6 @@ final class StatusWindow {
         // Manage recordings button. It only gives when it has a transcript
         // to show; `showLiveText` says when that is.
         liveSection.setContentHuggingPriority(.required, for: .vertical)
-        // The live transcript runs a local streaming model. On an Intel Mac
-        // there is none, so the checkbox would be an offer that turns itself
-        // back off — hidden instead, and the window stays compact.
-        liveSection.isHidden = !Platform.supportsLocalModels
 
         let openFolder = NSButton(
             title: localised("Open recordings folder", "Открыть папку записей"),
@@ -374,11 +370,16 @@ final class StatusWindow {
         liveStatus.stringValue = switch snapshot.status {
         case .idle: ""
         case .paused: localised("off", "выключена")
-        case .loading: localised("loading model…", "загружаю модель…")
-        case .live: localised("on this Mac", "на этом маке")
+        case .loading:
+            snapshot.provider.isCloud
+                ? localised("connecting…", "подключаюсь…")
+                : localised("loading model…", "загружаю модель…")
+        case .live: snapshot.provider.liveStatusText
         case .modelMissing: localised("model not downloaded", "модель не скачана")
         case .overloaded:
-            localised("stopped — Mac couldn't keep up", "остановлена — мак не успевает")
+            snapshot.provider.isCloud
+                ? localised("stopped — connection couldn't keep up", "остановлена — сеть не успевает")
+                : localised("stopped — Mac couldn't keep up", "остановлена — мак не успевает")
         case .error(let message): localised("stopped — ", "остановлена — ") + message
         }
 

@@ -26,6 +26,17 @@ enum LiveTranscriptionLanguage {
         }
         return prompts[raw.lowercased()] ?? "auto"
     }
+
+    /// Two-letter ISO-639-1 language code for cloud live APIs, or nil for auto.
+    static func isoCode(for configured: String?) -> String? {
+        guard let configured else { return nil }
+        let raw = configured.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !raw.isEmpty, raw != "auto" else { return nil }
+        let base = raw.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? raw
+        guard base.count == 2 else { return nil }
+        // Normalize Bokmal/Nynorsk to ISO 639-1 "no" for OpenAI/Deepgram/Gemini.
+        return (base == "nb" || base == "nn") ? "no" : base
+    }
 }
 
 struct LiveTranscriptState: Sendable {
@@ -81,6 +92,17 @@ struct LiveTranscriptState: Sendable {
         return epoch
     }
 
+    /// Freezes any open provisional blocks and advances the epoch while keeping
+    /// live transcription enabled — used when replacing an active pipeline
+    /// (switching provider, model, or retrying after a key becomes available).
+    @discardableResult
+    mutating func restartEpoch() -> Int {
+        freezeProvisionalBlocks()
+        epoch += 1
+        isEnabled = true
+        return epoch
+    }
+
     mutating func applyPartial(
         speaker: Speaker,
         text: String,
@@ -108,6 +130,46 @@ struct LiveTranscriptState: Sendable {
         orderCurrentEpochSpeech()
     }
 
+    /// Commits authoritative finalized text from a cloud streaming engine and
+    /// closes the speaker's active block so the next utterance opens a fresh one.
+    mutating func applyFinal(
+        speaker: Speaker,
+        text: String,
+        startMilliseconds: Int,
+        epoch resultEpoch: Int
+    ) {
+        guard isEnabled, resultEpoch == epoch else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            _ = endSegment(speaker: speaker, epoch: resultEpoch)
+            return
+        }
+        if let index = provisionalIndex.removeValue(forKey: speaker),
+           entries.indices.contains(index),
+           case .speech(var block) = entries[index] {
+            block.text = trimmed
+            block.isProvisional = false
+            entries[index] = .speech(block)
+            return
+        }
+        entries.append(.speech(Block(
+            speaker: speaker,
+            text: trimmed,
+            startMilliseconds: max(0, startMilliseconds),
+            isProvisional: false
+        )))
+        orderCurrentEpochSpeech()
+    }
+
+    func hasProvisional(speaker: Speaker, epoch resultEpoch: Int) -> Bool {
+        guard isEnabled, resultEpoch == epoch,
+              let index = provisionalIndex[speaker],
+              entries.indices.contains(index),
+              case .speech(let block) = entries[index]
+        else { return false }
+        return block.isProvisional
+    }
+
     /// Ends a speaker's block, so the next words from that side open a new
     /// one. Nothing else closes a block while the recording runs: the engine
     /// reports one ever-growing transcript per speaker and never says where
@@ -121,6 +183,22 @@ struct LiveTranscriptState: Sendable {
         else { return false }
         block.isProvisional = false
         entries[index] = .speech(block)
+        return true
+    }
+
+    /// Removes a speaker's open provisional block when the engine retracts a
+    /// false hypothesis with an empty final result.
+    @discardableResult
+    mutating func retractProvisional(speaker: Speaker, epoch resultEpoch: Int) -> Bool {
+        guard isEnabled, resultEpoch == epoch,
+              let index = provisionalIndex.removeValue(forKey: speaker),
+              entries.indices.contains(index),
+              case .speech(let block) = entries[index], block.isProvisional
+        else { return false }
+        entries.remove(at: index)
+        for (other, otherIndex) in provisionalIndex where otherIndex > index {
+            provisionalIndex[other] = otherIndex - 1
+        }
         return true
     }
 
