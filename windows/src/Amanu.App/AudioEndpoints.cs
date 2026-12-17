@@ -36,11 +36,22 @@ internal sealed class WasapiEndpointRecorder(WasapiRecorder recorder, MMDevice? 
 
 internal sealed class WindowsAudioEndpointFactory : IAudioEndpointFactory
 {
+    /// <summary>A device setting that follows the Windows default communication device, which call apps use.</summary>
+    public const string CommunicationsDefault = "default:communications";
+
+    /// <summary>The Windows default-device role that a device setting follows, or null for a specific device.</summary>
+    public static Role? DefaultRole(string selection) => selection switch
+    {
+        null or "" => Role.Console,
+        CommunicationsDefault => Role.Communications,
+        _ => null,
+    };
+
     public string Resolve(bool microphone, string selection)
     {
         using var enumerator = new MMDeviceEnumerator();
-        using var device = string.IsNullOrEmpty(selection)
-            ? enumerator.GetDefaultAudioEndpoint(microphone ? DataFlow.Capture : DataFlow.Render, Role.Console)
+        using var device = DefaultRole(selection) is { } role
+            ? enumerator.GetDefaultAudioEndpoint(microphone ? DataFlow.Capture : DataFlow.Render, role)
             : enumerator.GetDevice(selection);
         if (device.State != DeviceState.Active || device.DataFlow != (microphone ? DataFlow.Capture : DataFlow.Render))
             throw new InvalidOperationException(Core.Localization.Localized.T("The selected audio device is unavailable.", "Выбранное устройство звука недоступно."));
@@ -58,10 +69,10 @@ internal sealed class WindowsAudioEndpointFactory : IAudioEndpointFactory
         return items;
     }
 
-    public static string DefaultName(bool microphone)
+    public static string DefaultName(bool microphone, Role role)
     {
         using var enumerator = new MMDeviceEnumerator();
-        using var device = enumerator.GetDefaultAudioEndpoint(microphone ? DataFlow.Capture : DataFlow.Render, Role.Console);
+        using var device = enumerator.GetDefaultAudioEndpoint(microphone ? DataFlow.Capture : DataFlow.Render, role);
         return device.FriendlyName;
     }
 
