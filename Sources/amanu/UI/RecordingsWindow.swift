@@ -34,9 +34,10 @@ final class RecordingsWindow: NSObject {
     var onCancelImport: (() -> Void)?
     var onChooseImport: (() -> Void)?
     private var root: URL
-    private let panel: NSWindow
+    private let panel: RecordingsPanel
     private let table = RecordingsTable()
     private let scroll = NSScrollView()
+    private let searchField = NSSearchField()
 
     private let detailTitle = NSTextField(labelWithString: "")
     private let openingLabel = NSTextField(labelWithString: "")
@@ -70,7 +71,12 @@ final class RecordingsWindow: NSObject {
     private let importStatus = MediaImportStatusView()
     private let retranscriptionMenu = NSMenu()
 
+    private var allItems: [SessionInventory.Item] = []
     private var items: [SessionInventory.Item] = []
+    private var activeSearchQuery = ""
+    private var searchTask: Task<Void, Never>?
+    private var searchGeneration = 0
+    private var searchDebounce: DispatchWorkItem?
     private var selected: SessionInventory.Item? {
         table.selectedRow >= 0 && table.selectedRow < items.count
             ? items[table.selectedRow]
@@ -86,7 +92,7 @@ final class RecordingsWindow: NSObject {
 
     init(root: URL) {
         self.root = root
-        panel = NSWindow(
+        panel = RecordingsPanel(
             contentRect: NSRect(x: 0, y: 0, width: 980, height: 700),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
@@ -98,6 +104,7 @@ final class RecordingsWindow: NSObject {
         panel.isReleasedWhenClosed = false
         panel.setFrameAutosaveName("amanu.recordings")
         panel.contentMinSize = NSSize(width: 860, height: 560)
+        panel.onFind = { [weak self] in self?.focusSearch() }
 
         buildTable()
         panel.contentView = buildLayout()
@@ -225,16 +232,32 @@ final class RecordingsWindow: NSObject {
         copySummaryButton.identifier = NSUserInterfaceItemIdentifier("copy-summary")
         openRootButton.identifier = NSUserInterfaceItemIdentifier("open-recordings-folder")
         deleteButton.toolTip = "⌘⌫"
+        searchField.placeholderString = localised("Search meetings", "Поиск по встречам")
+        searchField.identifier = NSUserInterfaceItemIdentifier("recordings-search")
+        searchField.toolTip = "⌘F"
+        searchField.sendsSearchStringImmediately = false
+        searchField.sendsWholeSearchString = false
+        if let cell = searchField.cell as? NSSearchFieldCell {
+            cell.searchButtonCell?.title = localised("Search", "Поиск")
+            cell.cancelButtonCell?.title = localised("Clear", "Очистить")
+        }
+        searchField.delegate = self
+        searchField.target = self
+        searchField.action = #selector(searchSubmitted(_:))
+        searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
+        searchField.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
+
         rootPath.stringValue = root.path
         rootPath.font = .systemFont(ofSize: 11)
         rootPath.textColor = .secondaryLabelColor
         rootPath.lineBreakMode = .byTruncatingMiddle
         rootPath.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         rootPath.toolTip = root.path
-        let toolbar = NSStackView(views: [importButton, openRootButton, NSView(), rootPath])
+        let toolbar = NSStackView(views: [importButton, openRootButton, searchField, NSView(), rootPath])
         toolbar.orientation = .horizontal
+        toolbar.alignment = .centerY
         toolbar.spacing = 8
-        toolbar.heightAnchor.constraint(equalTo: importButton.heightAnchor).isActive = true
+        toolbar.heightAnchor.constraint(equalTo: searchField.heightAnchor).isActive = true
 
         let processingButtons = NSStackView(views: [
             finishButton, retranscribeButton, openTranscriptButton,
@@ -416,10 +439,22 @@ final class RecordingsWindow: NSObject {
         }
     }
 
-    /// Wait for the latest scan to be on screen. For tests, which would
-    /// otherwise have to guess how long reading a folder takes.
+    /// Wait for the latest scan and search pass to be on screen. For tests,
+    /// which would otherwise have to guess how long reading a folder takes.
     func settled() async {
-        while let scan { await scan.value }
+        while scan != nil || searchTask != nil {
+            if let scan { await scan.value }
+            if let searchTask { await searchTask.value }
+        }
+    }
+
+    /// Filter the visible meetings by `query` immediately, matching titles,
+    /// speaker names, summaries, and transcripts.
+    func search(_ query: String) {
+        searchDebounce?.cancel()
+        searchDebounce = nil
+        searchField.stringValue = query
+        applySearch(query)
     }
 
     /// Something changed in the recordings folder that this window did not
@@ -430,10 +465,70 @@ final class RecordingsWindow: NSObject {
         reload()
     }
 
+    private func focusSearch() {
+        panel.makeFirstResponder(searchField)
+        searchField.currentEditor()?.selectAll(nil)
+    }
+
+    @objc private func searchSubmitted(_ sender: NSSearchField) {
+        searchDebounce?.cancel()
+        searchDebounce = nil
+        applySearch(sender.stringValue)
+    }
+
+    private func scheduleSearch(_ raw: String) {
+        searchDebounce?.cancel()
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            searchDebounce = nil
+            applySearch("")
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            self?.applySearch(raw)
+        }
+        searchDebounce = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
+    private func applySearch(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        activeSearchQuery = trimmed
+        searchGeneration += 1
+        let generation = searchGeneration
+        if trimmed.isEmpty {
+            searchTask?.cancel()
+            searchTask = nil
+            applyDisplayedItems(allItems)
+            return
+        }
+        let snapshot = allItems
+        let home = Home.current
+        let query = SessionSearch.Query(text: trimmed, maxHitsPerSession: 1)
+        searchTask?.cancel()
+        searchTask = Task { [weak self] in
+            let matches = await Task.detached(priority: .userInitiated) {
+                Home.$scoped.withValue(home) { SessionSearch.search(items: snapshot, query: query) }
+            }.value
+            guard let self, generation == self.searchGeneration else { return }
+            self.applyDisplayedItems(matches.map(\.item))
+            self.searchTask = nil
+        }
+    }
+
     private func show(_ found: [SessionInventory.Item]) {
+        allItems = found
+        if activeSearchQuery.isEmpty {
+            applyDisplayedItems(found)
+        } else {
+            applySearch(activeSearchQuery)
+        }
+    }
+
+    private func applyDisplayedItems(_ displayed: [SessionInventory.Item]) {
         let previousRow = table.selectedRow
         let previous = selected?.dir
-        items = found
+        items = displayed
         table.reloadData()
         if let row = Self.nextSelectionRow(previousDir: previous, previousRow: previousRow, in: items) {
             let disappeared = previous == nil || items[row].dir != previous
@@ -490,9 +585,13 @@ final class RecordingsWindow: NSObject {
             $0.removeFromSuperview()
         }
         guard let item = selected else {
-            detailTitle.stringValue = items.isEmpty
-                ? localised("No recordings yet", "Записей пока нет")
-                : localised("Select a recording", "Выберите запись")
+            detailTitle.stringValue = if !activeSearchQuery.isEmpty && items.isEmpty && !allItems.isEmpty {
+                localised("No matching recordings", "Ничего не найдено")
+            } else if items.isEmpty {
+                localised("No recordings yet", "Записей пока нет")
+            } else {
+                localised("Select a recording", "Выберите запись")
+            }
             openingLabel.stringValue = ""
             summaryText.string = ""
             transcriptText.string = ""
@@ -530,7 +629,12 @@ final class RecordingsWindow: NSObject {
             ?? localised("No transcript yet.", "Расшифровки пока нет.")
         transcriptText.textStorage?.setAttributedString(MarkdownPreview.render(transcriptPreview))
         transcriptText.identifier = markdown != nil || transcript != nil ? .init("meeting-words") : nil
-        for text in [summaryText, transcriptText] { text.scrollToBeginningOfDocument(nil) }
+        for text in [summaryText, transcriptText] {
+            if !activeSearchQuery.isEmpty, highlightMatches(in: text, query: activeSearchQuery) {
+                continue
+            }
+            text.scrollToBeginningOfDocument(nil)
+        }
         guard let transcript else {
             openingLabel.stringValue = item.transcript == .pending
                 ? localised("Not transcribed yet.", "Ещё не расшифровано.")
@@ -1007,7 +1111,8 @@ final class RecordingsWindow: NSObject {
                 } else {
                     // Drop the deleted row immediately so a follow-up ⌘⌫ sees
                     // the next visible row instead of waiting on a full disk scan.
-                    show(items.filter { $0.dir != item.dir })
+                    allItems = allItems.filter { $0.dir != item.dir }
+                    applyDisplayedItems(items.filter { $0.dir != item.dir })
                     if hadTableFocus, panel.isKeyWindow { panel.makeFirstResponder(table) }
                 }
                 reload()
@@ -1034,9 +1139,42 @@ final class RecordingsWindow: NSObject {
                 + "Удалите её, когда это закончится.")
     }
 
+    /// Highlight every match of the active search query inside a rendered
+    /// preview and scroll to the first hit so the user sees why the meeting
+    /// matched without having to hunt through a long transcript.
+    @discardableResult
+    private func highlightMatches(in textView: NSTextView, query: String) -> Bool {
+        guard let storage = textView.textStorage else { return false }
+        let ranges = SessionSearch.matchRanges(in: textView.string, query: query)
+        guard let first = ranges.first else { return false }
+        let highlight = NSColor.findHighlightColor.withAlphaComponent(0.35)
+        for range in ranges {
+            storage.addAttribute(.backgroundColor, value: highlight, range: range)
+        }
+        textView.scrollRangeToVisible(first)
+        return true
+    }
+
     /// Called when a session is queued for transcription again, so the daemon
     /// can pick it up without waiting for the next launch.
     var onRetranscribe: ((URL) -> Void)?
+}
+
+/// Window subclass that routes Command-F straight to the recordings search
+/// field from anywhere inside the archive window.
+private final class RecordingsPanel: NSWindow {
+    var onFind: (() -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
+        if modifiers == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "f"
+        {
+            if !event.isARepeat { onFind?() }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 }
 
 /// Table view that forwards Command-Delete (backspace or forward delete) to the
@@ -1059,7 +1197,7 @@ private final class RecordingsTable: NSTableView {
 }
 
 extension RecordingsWindow: NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate,
-    NSTextViewDelegate, NSTextFieldDelegate {
+    NSTextViewDelegate, NSSearchFieldDelegate {
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let url: URL? = switch link {
         case let value as URL: value
@@ -1071,8 +1209,14 @@ extension RecordingsWindow: NSTableViewDataSource, NSTableViewDelegate, NSMenuDe
         return true
     }
 
+    func controlTextDidChange(_ notification: Notification) {
+        guard let field = notification.object as? NSSearchField, field === searchField else { return }
+        scheduleSearch(field.stringValue)
+    }
+
     func controlTextDidEndEditing(_ notification: Notification) {
         guard let field = notification.object as? NSTextField,
+              field !== searchField,
               field.identifier != nil else { return }
         // Ignore Return-triggered end editing so `nameEdited` does not run twice.
         if let movement = notification.userInfo?["NSTextMovement"] as? Int,
@@ -1080,6 +1224,15 @@ extension RecordingsWindow: NSTableViewDataSource, NSTableViewDelegate, NSMenuDe
             return
         }
         nameEdited(field)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === searchField,
+              commandSelector == #selector(NSResponder.cancelOperation(_:)),
+              searchField.stringValue.isEmpty
+        else { return false }
+        panel.makeFirstResponder(table)
+        return true
     }
 
     func menuWillOpen(_ menu: NSMenu) {

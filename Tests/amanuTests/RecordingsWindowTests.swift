@@ -316,4 +316,47 @@ struct RecordingsWindowTests {
         #expect(why?.contains("working on this recording") == true)
         #expect(RecordingsWindow.deleteRefusal(for: dir) == nil)
     }
+
+    @Test("Search narrows the recordings list, highlights matches in previews, and restores all rows when cleared")
+    func searchFiltersAndHighlightsRecordings() async throws {
+        let root = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pricing = try Self.session("2026-09-28-100000-pricing", in: root)
+        try Data("We finalized the enterprise pricing tiers.".utf8)
+            .write(to: pricing.appendingPathComponent("summary.md"))
+        try Self.transcribe(pricing)
+        let standup = try Self.session("2026-09-28-090000-standup", in: root)
+        try Data("Routine daily status update.".utf8)
+            .write(to: standup.appendingPathComponent("summary.md"))
+
+        let window = RecordingsWindow(root: root)
+        defer { withExtendedLifetime(window) {} }
+        let views = window.view?.allDescendants ?? []
+        let tabs = try #require(views.compactMap { $0 as? NSTabView }.first)
+        let summary = try #require(tabs.tabViewItems.first { ($0.identifier as? String) == "summary" }?.view?
+            .allDescendants.compactMap { $0 as? NSTextView }.first)
+
+        window.search("enterprise")
+        await window.settled()
+        #expect(window.listLines.contains { $0.hasPrefix("2026-09-28-100000-pricing") })
+        #expect(!window.listLines.contains { $0.hasPrefix("2026-09-28-090000-standup") })
+
+        let storage = try #require(summary.textStorage)
+        let range = (summary.string as NSString).range(of: "enterprise")
+        #expect(range.location != NSNotFound)
+        #expect(storage.attribute(.backgroundColor, at: range.location, effectiveRange: nil) != nil)
+
+        window.search("nonexistent-topic")
+        await window.settled()
+        #expect(window.listLines.count == 5) // column headings only
+
+        window.search("")
+        await window.settled()
+        #expect(window.listLines.contains { $0.hasPrefix("2026-09-28-100000-pricing") })
+        #expect(window.listLines.contains { $0.hasPrefix("2026-09-28-090000-standup") })
+        let restored = (summary.string as NSString).range(of: "enterprise")
+        if restored.location != NSNotFound {
+            #expect(storage.attribute(.backgroundColor, at: restored.location, effectiveRange: nil) == nil)
+        }
+    }
 }
