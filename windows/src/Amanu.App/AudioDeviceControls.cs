@@ -122,10 +122,16 @@ internal sealed class AudioDeviceControls : IAsyncDisposable
                 var result = await Task.Run(() =>
                 {
                     var choices = WindowsAudioEndpointFactory.List(row.Microphone).ToList();
-                    string defaultName;
-                    try { defaultName = WindowsAudioEndpointFactory.DefaultName(row.Microphone); }
-                    catch (Exception) { defaultName = T("unavailable", "недоступно"); }
+                    string DefaultName(Role role)
+                    {
+                        try { return WindowsAudioEndpointFactory.DefaultName(row.Microphone, role); }
+                        catch (Exception) { return T("unavailable", "недоступно"); }
+                    }
+                    var defaultName = DefaultName(Role.Console);
+                    var communicationsName = DefaultName(Role.Communications);
                     choices.Insert(0, new("", T($"Same as Windows ({defaultName})", $"Как в Windows ({defaultName})")));
+                    choices.Insert(1, new(WindowsAudioEndpointFactory.CommunicationsDefault,
+                        T($"Same as Windows communication device ({communicationsName})", $"Как устройство связи Windows ({communicationsName})")));
                     return choices;
                 });
                 if (disposed) return;

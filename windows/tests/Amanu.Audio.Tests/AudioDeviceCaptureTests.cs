@@ -219,6 +219,15 @@ public sealed class AudioDeviceCaptureTests
         Assert.True(factory.Recorders[0].Disposed);
         Assert.Empty(Directory.GetFiles(files.Directory));
     }
+
+    [Fact]
+    public void Device_settings_follow_the_matching_windows_default()
+    {
+        Assert.Equal(Role.Console, WindowsAudioEndpointFactory.DefaultRole(""));
+        Assert.Equal(Role.Console, WindowsAudioEndpointFactory.DefaultRole(null));
+        Assert.Equal(Role.Communications, WindowsAudioEndpointFactory.DefaultRole(WindowsAudioEndpointFactory.CommunicationsDefault));
+        Assert.Null(WindowsAudioEndpointFactory.DefaultRole(@"{0.0.0.00000000}.{headset}"));
+    }
 }
 
 internal sealed class SessionFiles : IDisposable
