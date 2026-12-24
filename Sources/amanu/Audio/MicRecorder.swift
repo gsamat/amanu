@@ -160,6 +160,10 @@ final class MicRecorder: @unchecked Sendable {
         var levelMeasurable = true
         var meter = AudioMeterPeak()
         var muted = false
+        /// Set on every attach and cleared by the first real buffer that lands
+        /// on disk, so `deliveryWatch.markAlive()` runs once per attach without
+        /// dispatching to the main queue on every audio callback.
+        var needsAliveSignal = false
         /// Every restart, and the dead span still open. Opened on the main
         /// thread when capture is torn down, closed by the tap callback whose
         /// buffer ends it.
@@ -228,6 +232,12 @@ final class MicRecorder: @unchecked Sendable {
     private var configObserver: NSObjectProtocol?
     private var restartPending = false
     private var restartAttempt = 0
+    private var deliveryWatch = DeliveryWatch()
+    private var deliveryGeneration: UInt64 = 0
+    private var deliveryCheck: DispatchWorkItem?
+    /// Called on the main queue when repeated attaches deliver zero buffers,
+    /// and cleared once buffers flow again.
+    var onCaptureStalledChanged: (@Sendable (Bool) -> Void)?
     /// Set once voice processing delivers silence and falls back to raw capture,
     /// so later retries do not re-enable voice processing on the same route.
     private var voiceProcessingFailed = false
@@ -413,6 +423,12 @@ final class MicRecorder: @unchecked Sendable {
         guard isRecording else { return }
         isRecording = false
         rebuilds.invalidate()
+        deliveryGeneration &+= 1
+        deliveryCheck?.cancel()
+        deliveryCheck = nil
+        if deliveryWatch.markAlive() {
+            onCaptureStalledChanged?(false)
+        }
         restartPending = false
         restartAttempt = 0
         if let configObserver {
@@ -463,6 +479,63 @@ final class MicRecorder: @unchecked Sendable {
         attachedReusingFile = reusingFile
         attachedAt = Date()
         finalVoiceProcessing = built.voiceProcessingEnabled
+        state.withLock { $0.needsAliveSignal = true }
+        scheduleDeliveryCheck()
+    }
+
+    /// Verify after `settleDeadline` that the attached engine is actually
+    /// delivering audio buffers, not merely reporting `isRunning == true`
+    /// while AVFAudio silently dropped the tap.
+    private func scheduleDeliveryCheck() {
+        deliveryCheck?.cancel()
+        deliveryGeneration &+= 1
+        let generation = deliveryGeneration
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isRecording, generation == self.deliveryGeneration else { return }
+            self.deliveryCheck = nil
+            if self.audioIsFlowing {
+                self.restartPending = false
+                if self.deliveryWatch.markAlive() {
+                    self.onCaptureStalledChanged?(false)
+                }
+                return
+            }
+            guard !self.restartPending else { return }
+            let outcome = self.deliveryWatch.recordNoBuffers(
+                boundDevice: self.boundDevice,
+                boundChosenDevice: self.boundChosenDevice,
+                refused: &self.refused,
+                now: Date())
+            if let warned = outcome.warningChanged {
+                self.onCaptureStalledChanged?(warned)
+            }
+            let deviceName = AudioDevices.name(of: self.boundDevice) ?? self.inputDevice ?? "?"
+            if outcome.refusedChosenDevice {
+                FileHandle.standardError.write(Data(
+                    ("mic: no buffers from \(deviceName) after \(Int(Self.settleDeadline))s — "
+                        + "refusing device and falling back to default\n").utf8
+                ))
+            } else {
+                FileHandle.standardError.write(Data(
+                    ("mic: no buffers from \(deviceName) after \(Int(Self.settleDeadline))s "
+                        + "(attempt \(self.deliveryWatch.consecutiveSilentAttaches)) — "
+                        + "retrying in \(Int(outcome.retryDelay))s\n").utf8
+                ))
+            }
+            self.restartPending = true
+            if outcome.retryDelay <= 0 {
+                self.restartCapture()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + outcome.retryDelay) { [weak self] in
+                    guard let self, self.isRecording, generation == self.deliveryGeneration else {
+                        return
+                    }
+                    self.restartCapture()
+                }
+            }
+        }
+        deliveryCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.settleDeadline, execute: work)
     }
 
     private static func retireEngine(_ old: AVAudioEngine) {
@@ -673,14 +746,24 @@ final class MicRecorder: @unchecked Sendable {
     private func writeTracked(_ buffer: AVAudioPCMBuffer, to writer: TrackWriter) {
         let silence = pendingGap(before: buffer, rate: writer.file.processingFormat.sampleRate)
         let peak = AudioLevel.peak(of: buffer)
-        let muted: Bool = state.withLock { s in
+        let (muted, recovered): (Bool, Bool) = state.withLock { s in
+            let firstOnEngine = s.needsAliveSignal
+            if firstOnEngine { s.needsAliveSignal = false }
             if let peak {
                 if peak >= AudioLevel.speechThreshold { s.lastSoundAt = Date() }
                 if !s.muted { s.meter.add(peak) }
             } else {
                 s.levelMeasurable = false
             }
-            return s.muted
+            return (s.muted, firstOnEngine)
+        }
+        if recovered {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isRecording else { return }
+                if self.deliveryWatch.markAlive() {
+                    self.onCaptureStalledChanged?(false)
+                }
+            }
         }
 
         var outgoing = buffer
@@ -881,20 +964,45 @@ final class MicRecorder: @unchecked Sendable {
             // guessing whose change this is: buffers still arriving at the
             // deadline means it is alive and the change was ours, and no
             // buffers means it stopped and has to be rebuilt whoever caused it.
+            let generation = deliveryGeneration
             let wait = max(attachedAt.addingTimeInterval(Self.settleDeadline).timeIntervalSinceNow, 0.5)
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-                guard let self, self.isRecording else { return }
+                guard let self, self.isRecording, generation == self.deliveryGeneration else { return }
                 if self.audioIsFlowing {
                     self.restartPending = false
+                    if self.deliveryWatch.markAlive() {
+                        self.onCaptureStalledChanged?(false)
+                    }
                     FileHandle.standardError.write(Data(
                         "mic: configuration change was our own — capture is alive\n".utf8
                     ))
                     return
                 }
+                let outcome = self.deliveryWatch.recordNoBuffers(
+                    boundDevice: self.boundDevice,
+                    boundChosenDevice: self.boundChosenDevice,
+                    refused: &self.refused,
+                    now: Date())
+                if let warned = outcome.warningChanged {
+                    self.onCaptureStalledChanged?(warned)
+                }
+                let deviceName = AudioDevices.name(of: self.boundDevice) ?? self.inputDevice ?? "?"
                 FileHandle.standardError.write(Data(
-                    "mic: no audio after the engine was reconfigured — restarting capture\n".utf8
+                    ("mic: no audio from \(deviceName) after the engine was reconfigured — "
+                        + (outcome.refusedChosenDevice
+                            ? "refusing device and restarting capture\n"
+                            : "restarting capture in \(Int(outcome.retryDelay))s\n")).utf8
                 ))
-                self.restartCapture()
+                if outcome.retryDelay <= 0 {
+                    self.restartCapture()
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + outcome.retryDelay) { [weak self] in
+                        guard let self, self.isRecording, generation == self.deliveryGeneration else {
+                            return
+                        }
+                        self.restartCapture()
+                    }
+                }
             }
             return
         }
@@ -945,6 +1053,7 @@ final class MicRecorder: @unchecked Sendable {
             return (index, s.log.recent(within: Self.stormWindow, of: now))
         }
         let storming = recent >= Self.stormLimit
+            || deliveryWatch.consecutiveSilentAttaches >= Self.stormLimit
         if storming {
             FileHandle.standardError.write(Data(
                 "warning: \(recent) mic restarts in \(Int(Self.stormWindow))s — capturing raw\n".utf8
@@ -1043,9 +1152,11 @@ final class MicRecorder: @unchecked Sendable {
         state.withLock {
             $0.log.update(index) { restart in
                 restart.voiceProcessing = voice
-                restart.inputWas = inputWas
+                // Keep the original device we left if an earlier retry never
+                // delivered a buffer and left this restart entry open.
+                if restart.inputWas == nil { restart.inputWas = inputWas }
                 restart.inputNow = input
-                restart.outputWas = outputWas
+                if restart.outputWas == nil { restart.outputWas = outputWas }
                 restart.outputNow = output
             }
         }

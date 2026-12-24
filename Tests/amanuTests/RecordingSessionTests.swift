@@ -26,6 +26,7 @@ final class FakeMicRecorder: MicTrackRecorder {
         finalVoiceProcessing: false, inputDevice: nil, outputDevice: nil,
         sampleRate: nil, channels: nil, sampleFormat: nil)
     var restarts: [MicRecorder.Restart] = []
+    var onCaptureStalledChanged: (@Sendable (Bool) -> Void)?
 
     func start(writingTo url: URL, callApps: [String]) throws {
         if let startError { throw startError }
@@ -290,6 +291,38 @@ struct RecordingSessionTests {
         session.checkTrackLiveness(now: start.addingTimeInterval(65))
 
         #expect(session.stalledTracks == ["system"])
+    }
+
+    @Test("Zero mic buffers while system audio keeps writing surfaces a persistent warning and clears on recovery")
+    func zeroMicBuffersSurfacesPersistentWarningWhilePreservingSystemTrack() async throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mic = FakeMicRecorder(), system = FakeSystemRecorder()
+        let session = try RecordingSession(root: root, mic: mic, system: system)
+        var reported: [Set<String>] = []
+        session.onStalledTracksChanged = { reported.append($0) }
+        try session.start(systemAudioScope: "all")
+
+        // System audio keeps growing while mic delivers zero buffers and hits its warning threshold.
+        try Data(repeating: 2, count: 128).write(to: session.dir.appendingPathComponent("system.caf"))
+        mic.onCaptureStalledChanged?(true)
+        await Task.yield()
+        #expect(session.currentlyStalledTracks == ["mic"])
+        #expect(session.stalledTracks == ["mic"])
+        #expect(reported.last == ["mic"])
+        #expect(RecordingSession.stallWarning(for: ["mic"]) != nil)
+
+        // Once mic audio recovers, the persistent warning clears while system audio stays intact.
+        mic.onCaptureStalledChanged?(false)
+        await Task.yield()
+        #expect(session.currentlyStalledTracks.isEmpty)
+        #expect(reported.last == [])
+        #expect(!system.stopped)
+
+        session.stop(reason: "manual")
+        #expect(system.stopped)
+        let saved = try meta(in: session.dir)
+        #expect(saved["stalled_tracks"] as? [String] == ["mic"])
     }
 
     // MARK: - recovery

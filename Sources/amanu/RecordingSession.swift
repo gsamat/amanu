@@ -105,13 +105,47 @@ final class RecordingSession {
     private var trackSize: [String: Int64] = [:]
     private var trackLastGrew: [String: Date] = [:]
     private var trackStalled: Set<String> = []
+    private var micCaptureStalled = false
     /// Tracks that stalled at any point, recorded in meta.json so a one-sided
     /// transcript can be explained afterwards rather than puzzled over.
     private var trackEverStalled: Set<String> = []
     /// The tracks that have stalled at some point, for meta.json and tests.
     var stalledTracks: Set<String> { trackEverStalled }
+    /// Tracks currently not delivering audio, surfaced persistently in the UI
+    /// while there is still time to recover.
+    var currentlyStalledTracks: Set<String> {
+        micCaptureStalled ? trackStalled.union(["mic"]) : trackStalled
+    }
+    var onStalledTracksChanged: ((Set<String>) -> Void)?
+    private var lastReportedStalledTracks: Set<String> = []
     private static let watchdogInterval: TimeInterval = 15
     private static let stallThreshold: TimeInterval = 45
+
+    nonisolated static func stallWarning(for tracks: Set<String>) -> String? {
+        switch (tracks.contains("mic"), tracks.contains("system")) {
+        case (true, true):
+            return localised(
+                "Neither mic nor system audio is receiving audio",
+                "Ни микрофон, ни системный звук не записываются")
+        case (true, false):
+            return localised(
+                "Microphone isn't receiving audio — check input device",
+                "Микрофон не получает звук — проверьте устройство ввода")
+        case (false, true):
+            return localised(
+                "System audio isn't receiving audio — check output or permissions",
+                "Системный звук не пишется — проверьте выход или разрешения")
+        case (false, false):
+            return nil
+        }
+    }
+
+    private func reportStalledTracksIfChanged() {
+        let current = currentlyStalledTracks
+        guard current != lastReportedStalledTracks else { return }
+        lastReportedStalledTracks = current
+        onStalledTracksChanged?(current)
+    }
 
     /// Bundle-id families the system tap is following. Starts as whatever
     /// held the mic when recording began and grows if another call app joins
@@ -197,8 +231,17 @@ final class RecordingSession {
             // The mic track follows the same call the tap does: the microphone
             // that app is listening to is the one being spoken into, and it is
             // not always the system default.
+            mic.onCaptureStalledChanged = { [weak self] stalled in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.micCaptureStalled = stalled
+                    if stalled { self.trackEverStalled.insert("mic") }
+                    self.reportStalledTracksIfChanged()
+                }
+            }
             try mic.start(writingTo: dir.appendingPathComponent("mic.caf"), callApps: tapFamilies)
         } catch {
+            mic.onCaptureStalledChanged = nil
             system.stop()
             abandonFolder()
             throw StartFailure.microphone(error)
@@ -240,6 +283,10 @@ final class RecordingSession {
     func stop(reason: String = "manual") -> Bool {
         watchdog?.invalidate()
         watchdog = nil
+        mic.onCaptureStalledChanged = nil
+        micCaptureStalled = false
+        trackStalled.removeAll()
+        reportStalledTracksIfChanged()
         if pausedSince != nil { resume() }
         mic.stop()
         system.stop()
@@ -717,6 +764,7 @@ final class RecordingSession {
             if let size, size != trackSize[name] {
                 trackSize[name] = size
                 trackLastGrew[name] = now
+                if name == "mic" { micCaptureStalled = false }
                 if trackStalled.remove(name) != nil {
                     notifyUser(
                         title: localised(
@@ -754,6 +802,7 @@ final class RecordingSession {
             )
         }
 
+        reportStalledTracksIfChanged()
         followCallApp(now: now)
 
         // Which microphone is the right one is not settled once at the start.

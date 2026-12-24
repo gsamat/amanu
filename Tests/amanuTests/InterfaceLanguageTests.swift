@@ -347,6 +347,11 @@ struct InterfaceLanguageTests {
         window.updateConfigProblem(Config.Problem.unreadable(reason: "1").headline)
         read()
         window.updateConfigProblem(nil)
+        for tracks in [Set(["mic"]), Set(["system"]), Set(["mic", "system"])] {
+            window.updateRecordingWarning(RecordingSession.stallWarning(for: tracks))
+            read()
+        }
+        window.updateRecordingWarning(nil)
         window.updateTranscription(nil)
         window.updateAutoRecord(enabled: true, decision: nil)
 

@@ -245,6 +245,82 @@ extension MicRecorder {
         return min(2.0 * pow(2.0, exponent), 10.0)
     }
 
+    /// Tracks engines whose `start()` returned without throwing while the tap
+    /// delivered zero audio buffers (for example AVFAudio's internal
+    /// "Failed to create tap, config change pending!" while Zoom holds a USB
+    /// headset).
+    ///
+    /// Treating `engine.start()` alone as success used to reset retry state
+    /// and leave the failing non-default device unrefused, causing hundreds of
+    /// five-second restarts in a row while losing the whole local track.
+    struct DeliveryWatch {
+        /// Consecutive attaches that produced zero buffers before an alert
+        /// surfaces to the user while there is still time to recover.
+        static let warningThreshold = 3
+
+        /// Retry backoff when an attach delivers zero buffers without a fresh
+        /// fallback device to retreat to (2s, 4s, 8s, 16s, capped at 30s).
+        static func silentRetryDelay(forAttempt attempt: Int) -> TimeInterval {
+            let exponent = Double(max(0, min(attempt - 1, 5)))
+            return min(2.0 * pow(2.0, exponent), 30.0)
+        }
+
+        private(set) var consecutiveSilentAttaches = 0
+        private(set) var warningActive = false
+
+        struct Outcome: Equatable {
+            /// Whether a chosen non-default microphone was just marked refused
+            /// so the next rebuild falls back to the system default.
+            let refusedChosenDevice: Bool
+            /// How long to wait before rebuilding capture.
+            let retryDelay: TimeInterval
+            /// Non-nil when the user-facing stalled-capture warning toggled.
+            let warningChanged: Bool?
+        }
+
+        /// Record that the current engine reached its settle deadline without
+        /// delivering any audio buffers.
+        mutating func recordNoBuffers(
+            boundDevice: AudioObjectID?,
+            boundChosenDevice: Bool,
+            refused: inout RefusedDevices,
+            now: Date
+        ) -> Outcome {
+            consecutiveSilentAttaches += 1
+            var refusedChosen = false
+            if boundChosenDevice, let boundDevice {
+                refused.refuse(boundDevice, at: now)
+                refusedChosen = true
+            }
+            // Retreating off a refused non-default device (such as a USB
+            // headset held by a call app) immediately tries the default mic;
+            // repeated silent attaches without a fresh fallback back off so
+            // Core Audio is not hammered every few seconds for an hour.
+            let delay: TimeInterval = refusedChosen
+                ? 0
+                : Self.silentRetryDelay(forAttempt: consecutiveSilentAttaches)
+            var warningChanged: Bool?
+            if !warningActive, consecutiveSilentAttaches >= Self.warningThreshold {
+                warningActive = true
+                warningChanged = true
+            }
+            return Outcome(
+                refusedChosenDevice: refusedChosen,
+                retryDelay: delay,
+                warningChanged: warningChanged)
+        }
+
+        /// Reset once real buffers are flowing on the active engine.
+        /// Returns `true` if a previously surfaced warning should now clear.
+        @discardableResult
+        mutating func markAlive() -> Bool {
+            consecutiveSilentAttaches = 0
+            guard warningActive else { return false }
+            warningActive = false
+            return true
+        }
+    }
+
     /// Runs mid-session `AVAudioEngine` rebuilds off the main thread with a
     /// generation token so `stop()` never waits on a wedged HAL call.
     ///

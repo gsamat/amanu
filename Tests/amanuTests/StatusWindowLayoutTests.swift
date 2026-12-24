@@ -131,6 +131,12 @@ struct StatusWindowLayoutTests {
         window.updateLive(.init(isRecording: true, isEnabled: false, entries: [], status: .paused))
         check(window, panel, "recording, live off")
 
+        // A stalled track warning sits cleanly under the meters and clears on recovery.
+        window.updateRecordingWarning(RecordingSession.stallWarning(for: ["mic"]))
+        check(window, panel, "recording with stalled mic warning")
+        window.updateRecordingWarning(nil)
+        check(window, panel, "recording after stalled mic warning cleared")
+
         // And the transcription line on top of that.
         window.updateTranscription("transcribing 2026.08.21-1000")
         check(window, panel, "recording while transcribing")

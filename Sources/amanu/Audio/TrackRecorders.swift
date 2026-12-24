@@ -20,6 +20,7 @@ protocol MicTrackRecorder: AnyObject {
     var isMuted: Bool { get set }
     var capture: MicRecorder.Capture { get }
     var restarts: [MicRecorder.Restart] { get }
+    var onCaptureStalledChanged: (@Sendable (Bool) -> Void)? { get set }
     func installLiveAudioSink(_ sink: LiveAudioBufferRelay.Sink?)
     func setLiveAudioPaused(_ paused: Bool)
 }

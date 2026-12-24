@@ -33,6 +33,9 @@ final class StatusWindow {
     /// What is wrong with the config file, when something is — see
     /// `Config.Problem`. Hidden, and so no row at all, the rest of the time.
     private let configProblemLabel = NSTextField(labelWithString: "")
+    /// Persistent warning while an active recording track is not delivering
+    /// audio, so the user notices before an entire call goes one-sided.
+    private let recordingWarningLabel = NSTextField(labelWithString: "")
     private let toggleButton = NSButton(
         title: localised("Start recording", "Начать запись"), target: nil, action: nil)
     private let pauseButton = NSButton(
@@ -103,6 +106,11 @@ final class StatusWindow {
         configProblemLabel.textColor = .systemOrange
         configProblemLabel.lineBreakMode = .byTruncatingTail
         configProblemLabel.isHidden = true
+        recordingWarningLabel.font = .systemFont(ofSize: 11)
+        recordingWarningLabel.textColor = .systemOrange
+        recordingWarningLabel.lineBreakMode = .byTruncatingTail
+        recordingWarningLabel.isHidden = true
+        recordingWarningLabel.identifier = NSUserInterfaceItemIdentifier("recording-warning")
 
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.translatesAutoresizingMaskIntoConstraints = false
@@ -204,7 +212,7 @@ final class StatusWindow {
 
         importStatus.onCancel = { [weak self] in self?.onCancelImport?() }
         rows.setViews([
-            header, audioMeters, configProblemLabel, transcriptionLabel, buttons, autoRecordCheckbox, decisionLabel,
+            header, audioMeters, recordingWarningLabel, configProblemLabel, transcriptionLabel, buttons, autoRecordCheckbox, decisionLabel,
             importStatus, importButton, openFolder, manage, liveSection,
         ], in: .top)
         rows.orientation = .vertical
@@ -244,6 +252,7 @@ final class StatusWindow {
             audioMeters.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
             buttons.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
             transcriptionLabel.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
+            recordingWarningLabel.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
             configProblemLabel.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
             decisionLabel.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
             importStatus.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -32),
@@ -357,6 +366,14 @@ final class StatusWindow {
         configProblemLabel.stringValue = headline ?? ""
         configProblemLabel.toolTip = headline
         configProblemLabel.isHidden = headline == nil
+        growToFitContent()
+    }
+
+    /// Persistent warning while an active recording track has stalled.
+    func updateRecordingWarning(_ message: String?) {
+        recordingWarningLabel.stringValue = message ?? ""
+        recordingWarningLabel.toolTip = message
+        recordingWarningLabel.isHidden = message?.isEmpty != false
         growToFitContent()
     }
 

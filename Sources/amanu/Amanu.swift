@@ -810,6 +810,11 @@ final class AppController {
             reason: "amanu is recording a meeting")
 
         guard let newSession = session else { return true }
+        window.updateRecordingWarning(nil)
+        newSession.onStalledTracksChanged = { [weak self, weak newSession] stalled in
+            guard let self, let newSession, self.session === newSession else { return }
+            self.window.updateRecordingWarning(RecordingSession.stallWarning(for: stalled))
+        }
         let liveEnabled = Config.liveTranscriptionEnabled()
         let liveLanguage = LiveTranscriptionLanguage.prompt(for: Config.transcriptionLanguageHint())
         Task { [weak self, liveTranscription] in
@@ -851,6 +856,7 @@ final class AppController {
             "○ stopped (\(reason)) · \(Self.format(duration)) · \(session.dir.path)\n".utf8
         ))
         self.session = nil
+        window.updateRecordingWarning(nil)
         present(.idle, elapsed: nil)
         adoptPendingRoot()
         // If Sparkle was told to wait for this recording, it has waited.

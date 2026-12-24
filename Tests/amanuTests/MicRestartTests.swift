@@ -462,4 +462,58 @@ struct MicRestartTests {
         #expect(!AudioDevices.isUsableInput(nil))
         #expect(!AudioDevices.isUsableInput(AudioObjectID(kAudioObjectUnknown)))
     }
+
+    @Test("Zero-buffer attaches refuse the chosen device, back off retries, and surface a warning until buffers flow")
+    func silentAttachRefusesChosenDeviceBacksOffAndWarns() {
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        let usbMic: AudioObjectID = 91
+        let builtInMic: AudioObjectID = 42
+        var refused = MicRecorder.RefusedDevices()
+        var watch = MicRecorder.DeliveryWatch()
+
+        // First silent attach on a non-default USB mic immediately refuses it
+        // so the next rebuild retreats to the default mic without delay.
+        let first = watch.recordNoBuffers(
+            boundDevice: usbMic, boundChosenDevice: true, refused: &refused, now: t)
+        #expect(first.refusedChosenDevice)
+        #expect(first.retryDelay == 0)
+        #expect(first.warningChanged == nil)
+        #expect(refused.isRefused(usbMic, at: t.addingTimeInterval(30)))
+        #expect(MicRecorder.routeTarget(
+            wanted: usbMic, fallback: builtInMic, refused: refused, now: t.addingTimeInterval(5))
+            == builtInMic)
+
+        // Further silent attaches on the default mic back off instead of
+        // hammering Core Audio every five seconds, and raise a persistent warning
+        // once the threshold is reached.
+        let second = watch.recordNoBuffers(
+            boundDevice: builtInMic, boundChosenDevice: false, refused: &refused,
+            now: t.addingTimeInterval(6))
+        #expect(!second.refusedChosenDevice)
+        #expect(second.retryDelay == 4)
+        #expect(second.warningChanged == nil)
+
+        let third = watch.recordNoBuffers(
+            boundDevice: builtInMic, boundChosenDevice: false, refused: &refused,
+            now: t.addingTimeInterval(15))
+        #expect(!third.refusedChosenDevice)
+        #expect(third.retryDelay == 8)
+        #expect(third.warningChanged == true)
+        #expect(watch.warningActive)
+
+        // Subsequent silent attaches keep backing off without re-firing the warning.
+        let fourth = watch.recordNoBuffers(
+            boundDevice: builtInMic, boundChosenDevice: false, refused: &refused,
+            now: t.addingTimeInterval(30))
+        #expect(fourth.retryDelay == 16)
+        #expect(fourth.warningChanged == nil)
+
+        // Real buffer delivery clears the counter and warning.
+        let cleared = watch.markAlive()
+        #expect(cleared)
+        #expect(!watch.warningActive)
+        #expect(watch.consecutiveSilentAttaches == 0)
+        let clearedAgain = watch.markAlive()
+        #expect(!clearedAgain)
+    }
 }
