@@ -95,6 +95,36 @@ struct GigaAMEngineTests {
         #expect(segments.map(\.end) == [0.40, 0.96, 4.00])
     }
 
+    @Test("Delayed punctuation after a long pause does not merge separate turns or stretch end times")
+    func delayedPunctuationPreservesPause() {
+        let delayedComma = GigaAMEngine.segments(from: [
+            .init(start: 0.00, end: 0.04, text: "▁Да"),
+            .init(start: 49.00, end: 49.04, text: ","),
+            .init(start: 49.04, end: 49.08, text: "▁нет"),
+        ])
+        #expect(delayedComma.map(\.text) == ["Да,", "нет"])
+        #expect(delayedComma.first?.end == 0.04)
+        #expect(delayedComma.last?.start == 49.04)
+
+        let delayedPeriod = GigaAMEngine.segments(from: [
+            .init(start: 0.00, end: 0.04, text: "▁Да"),
+            .init(start: 49.00, end: 49.04, text: "."),
+            .init(start: 49.04, end: 49.08, text: "▁нет"),
+        ])
+        #expect(delayedPeriod.map(\.text) == ["Да.", "нет"])
+        #expect(delayedPeriod.first?.end == 0.04)
+        #expect(delayedPeriod.last?.start == 49.04)
+
+        let nearbyComma = GigaAMEngine.segments(from: [
+            .init(start: 0.00, end: 0.04, text: "▁Да"),
+            .init(start: 0.04, end: 0.08, text: ","),
+            .init(start: 0.12, end: 0.20, text: "▁нет"),
+        ])
+        #expect(nearbyComma.map(\.text) == ["Да, нет"])
+        #expect(nearbyComma.first?.start == 0.00)
+        #expect(nearbyComma.first?.end == 0.20)
+    }
+
     @Test("GigaAM runtime failures remain retryable")
     func runtimeFailureIsRetryable() async throws {
         let engine = GigaAMEngine(

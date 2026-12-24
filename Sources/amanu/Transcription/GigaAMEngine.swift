@@ -205,8 +205,18 @@ actor GigaAMEngine: TranscriptionEngine {
         struct TimedWord {
             var start: TimeInterval
             var end: TimeInterval
+            /// End of the last spoken (non-punctuation) token in this word.
+            /// RNNT decoders can emit punctuation right before a later turn
+            /// after a long pause; measuring pauses from speech prevents that
+            /// punctuation from stretching a turn across silence.
+            var speechEnd: TimeInterval
             var text: String
         }
+
+        // Punctuation emitted immediately after a word extends that word's end
+        // timestamp; punctuation emitted after a noticeable gap belongs to the
+        // text of the preceding word without dragging its timestamp forward.
+        let contiguousPunctuationGap: TimeInterval = 0.25
 
         var words: [TimedWord] = []
         var pendingWordBreak = false
@@ -221,12 +231,21 @@ actor GigaAMEngine: TranscriptionEngine {
                 continue
             }
             pendingWordBreak = false
+            let tokenEnd = max(token.start, token.end)
             if startsWord || words.isEmpty {
-                words.append(TimedWord(start: token.start, end: max(token.start, token.end), text: piece))
+                words.append(TimedWord(
+                    start: token.start, end: tokenEnd, speechEnd: tokenEnd, text: piece))
             } else {
                 let lastIndex = words.count - 1
                 words[lastIndex].text += piece
-                words[lastIndex].end = max(words[lastIndex].end, token.end)
+                if piece.allSatisfy(\.isPunctuation) {
+                    if token.start - words[lastIndex].speechEnd <= contiguousPunctuationGap {
+                        words[lastIndex].end = max(words[lastIndex].end, tokenEnd)
+                    }
+                } else {
+                    words[lastIndex].end = max(words[lastIndex].end, tokenEnd)
+                    words[lastIndex].speechEnd = max(words[lastIndex].speechEnd, tokenEnd)
+                }
             }
         }
 
@@ -247,7 +266,7 @@ actor GigaAMEngine: TranscriptionEngine {
         }
 
         for word in words {
-            if let last = current.last, word.start - last.end > 1.0 {
+            if let last = current.last, word.start - last.speechEnd > 1.0 {
                 flush()
             }
             current.append(word)
