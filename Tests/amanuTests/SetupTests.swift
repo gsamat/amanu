@@ -573,6 +573,11 @@ struct SetupTests {
             #expect(menuBar.accessibilityLabel() == "In the menu bar")
             #expect(dock.accessibilityLabel() == "In the Dock")
 
+            dock.performClick(nil)
+            #expect(!Config.dockIcon(), "the first Dock click on a fresh install was swallowed")
+            #expect(Config.menuBarIcon(), "the menu bar went with the Dock")
+            dock.performClick(nil)
+
             menuBar.performClick(nil)
             #expect(!Config.menuBarIcon())
             #expect(Config.dockIcon(), "the Dock went with the menu bar")
@@ -598,7 +603,7 @@ struct SetupTests {
         #expect(SetupForm.noIconsNote(menuBar: true, dock: false).isEmpty)
 
         let note = SetupForm.noIconsNote(menuBar: false, dock: false)
-        #expect(note.contains("keeps recording"))
+        #expect(note.contains("keeps running in the background"))
         #expect(note.contains("open Amanu"))
     }
 

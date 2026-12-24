@@ -492,11 +492,25 @@ final class AppController {
 
         let wanted: NSApplication.ActivationPolicy = Config.dockIcon() ? .regular : .accessory
         guard NSApp.activationPolicy() != wanted else { return }
+        let wasActive = NSApp.isActive
+        let keyWindow = NSApp.keyWindow
+        let windows = NSApp.orderedWindows.filter(\.isVisible)
         NSApp.setActivationPolicy(wanted)
         // Coming back to .regular hands the menu bar to whatever was in front
-        // while amanu had no place in the switcher, so its own windows are
-        // left in front of an application menu belonging to someone else.
-        if wanted == .regular { NSApp.activate(ignoringOtherApps: true) }
+        // while amanu had no place in the switcher; going .accessory
+        // deactivates amanu asynchronously after this call returns, dropping
+        // visible windows behind the next app. Re-activate on the next turn
+        // and restore only windows that are still visible.
+        guard wanted == .regular || wasActive else { return }
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            for window in windows.reversed() where window.isVisible {
+                window.orderFront(nil)
+            }
+            if let keyWindow, keyWindow.isVisible {
+                keyWindow.makeKey()
+            }
+        }
     }
 
     /// Resume processing and optional calendar prompts after setup. Microphone
@@ -1028,13 +1042,41 @@ final class AppController {
         onSetupAvailable?(available)
     }
 
-    /// The Dock icon: show the window, or put it away if amanu was already in
-    /// front and it's sitting there.
+    /// Reopen only toggles the window away when it came from a Dock click on
+    /// an already-active app; with no Dock icon, reopening from Spotlight or
+    /// Finder always means "show me the window".
+    nonisolated static func shouldHideOnReopen(
+        alreadyActive: Bool, windowVisible: Bool, dockIcon: Bool
+    ) -> Bool {
+        alreadyActive && windowVisible && dockIcon
+    }
+
+    /// The Dock icon: bring the window up, or put it away if amanu was already
+    /// in front and the Dock icon is enabled.
+    ///
+    /// When the Dock icon is turned off, LaunchServices still switches the
+    /// bundle back to `.regular` on every reopen from Spotlight or Finder.
+    /// Put it back to `.accessory` first, bring the window up, and re-bring it
+    /// forward on the next turn after `.accessory`'s async deactivation lands.
     func toggleWindow(alreadyActive: Bool) {
-        if alreadyActive, window.isVisible {
+        let dock = Config.dockIcon()
+        let restoredAccessory: Bool
+        if !dock, NSApp.activationPolicy() != .accessory {
+            NSApp.setActivationPolicy(.accessory)
+            restoredAccessory = true
+        } else {
+            restoredAccessory = false
+        }
+        if Self.shouldHideOnReopen(
+            alreadyActive: alreadyActive, windowVisible: window.isVisible, dockIcon: dock) {
             window.hide()
         } else {
-            window.show()
+            window.bringToFront()
+            if restoredAccessory {
+                DispatchQueue.main.async { [weak self] in
+                    self?.window.bringToFront()
+                }
+            }
         }
     }
 

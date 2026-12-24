@@ -48,4 +48,12 @@ struct DockPresentationTests {
         #expect(application.applicationIconImage?.tiffRepresentation == iconBeforeUpdate)
         #expect(application.dockTile.badgeLabel == nil)
     }
+
+    @Test("Reopen hides the window only when the Dock icon is enabled and the app is already active")
+    func reopenOnlyHidesWithDockIcon() {
+        #expect(AppController.shouldHideOnReopen(alreadyActive: true, windowVisible: true, dockIcon: true))
+        #expect(!AppController.shouldHideOnReopen(alreadyActive: true, windowVisible: true, dockIcon: false))
+        #expect(!AppController.shouldHideOnReopen(alreadyActive: false, windowVisible: true, dockIcon: true))
+        #expect(!AppController.shouldHideOnReopen(alreadyActive: true, windowVisible: false, dockIcon: true))
+    }
 }
