@@ -36,6 +36,95 @@ struct Sessions: ParsableCommand {
     }
 }
 
+/// `amanu search` — find meetings by title, speaker name, summary, or transcript.
+struct SearchSessions: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "search",
+        abstract: "Search across meeting titles, speaker names, summaries, and transcripts."
+    )
+
+    @Argument(help: "Words to search for. Optional when filtering by --speaker or --since.")
+    var query: String?
+
+    @Option(name: .long, help: "Recordings root directory (overrides the config file).")
+    var out: String?
+
+    @Option(name: .long, help: "Limit search to one artifact: all, summary, or transcript.")
+    var `in`: String = "all"
+
+    @Option(name: .long, help: "Only sessions where this speaker appears (and their lines in transcripts).")
+    var speaker: String?
+
+    @Option(name: .long, help: "Only sessions on or after this date (YYYY-MM-DD) or window (e.g. 24h, 7d, 2w, 1mo).")
+    var since: String?
+
+    @Option(name: .long, help: "Maximum matching excerpts shown per session.")
+    var maxHits: Int = 3
+
+    @Flag(name: .long, help: "Emit machine-readable JSON.")
+    var json = false
+
+    func run() throws {
+        guard let scope = SessionSearch.Scope(rawValue: `in`.lowercased()) else {
+            throw ValidationError("unknown --in scope '\(`in`)'; expected all, summary, or transcript.")
+        }
+        let sinceDate: Date?
+        if let since {
+            guard let parsed = SessionSearch.parseSince(since) else {
+                throw ValidationError("could not parse --since '\(since)'; use YYYY-MM-DD or a window like 7d, 2w, or 24h.")
+            }
+            sinceDate = parsed
+        } else {
+            sinceDate = nil
+        }
+
+        let searchQuery = SessionSearch.Query(
+            text: query ?? "",
+            scope: scope,
+            speaker: speaker,
+            since: sinceDate,
+            maxHitsPerSession: max(1, maxHits)
+        )
+        guard !searchQuery.isEmpty else {
+            throw ValidationError("provide a search query, --speaker, or --since.")
+        }
+
+        let root = Config.resolveRoot(cliOverride: out)
+        let matches = SessionSearch.search(root: root, query: searchQuery)
+
+        if json {
+            print(try SessionSearch.encodeJSON(matches))
+            return
+        }
+
+        guard !matches.isEmpty else {
+            print("No matching recordings in \(root.path).")
+            return
+        }
+        for match in matches {
+            print(Self.formatMatch(match))
+            print("")
+        }
+        print("\(matches.count) matching session(s).")
+    }
+
+    static func formatMatch(_ match: SessionSearch.Match) -> String {
+        let item = match.item
+        let when = item.started.map { SessionInventory.Item.stamp.string(from: $0) } ?? item.name
+        let length = item.duration.map { " \(Int($0 / 60))m" } ?? ""
+        let title = item.title.map { " \($0)" } ?? ""
+        var lines = ["\(when)\(length)\(title)", "    \(item.dir.path)"]
+        for hit in match.hits {
+            var prefix = "[\(hit.field.rawValue)"
+            if let ms = hit.timestampMs { prefix += " \(SessionSearch.formatTimestamp(ms))" }
+            if let speaker = hit.speaker, hit.field == .transcript { prefix += " · \(speaker)" }
+            prefix += "]"
+            lines.append("    \(prefix) \(hit.snippet)")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 /// Rebuild diarized Markdown from the canonical JSON without transcribing again.
 struct FormatTranscripts: ParsableCommand {
     static let configuration = CommandConfiguration(
