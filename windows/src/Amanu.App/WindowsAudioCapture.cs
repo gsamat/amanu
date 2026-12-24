@@ -283,14 +283,20 @@ internal sealed class TrackWriter : IDisposable
     private readonly ITrackFile writer;
     private readonly WaveFormat format;
     private readonly long origin100ns;
+    private readonly long largeJumpFrames;
+    private readonly long smallDriftFrames;
+    private readonly long silentSnapFrames;
     private readonly byte[] zeros;
     private readonly System.Threading.Channels.Channel<Packet> packets =
         System.Threading.Channels.Channel.CreateUnbounded<Packet>(new() { SingleReader = true, SingleWriter = true });
     private readonly Task drain;
+    private bool hasAlignedStart;
+    private bool trimmingExcess;
     private long framesWritten;
+    private double smoothedDriftFrames;
     private long lastFlush100ns;
 
-    private readonly record struct Packet(byte[] Data, int Length, bool Silent, long At100ns);
+    private readonly record struct Packet(byte[] Data, int Length, bool Silent, long At100ns, bool TimestampValid);
 
     public TrackWriter(string path, WaveFormat format, long origin100ns)
         : this(new Rf64WaveWriter(path, format), format, origin100ns) { }
@@ -299,6 +305,15 @@ internal sealed class TrackWriter : IDisposable
     {
         this.format = format;
         this.origin100ns = origin100ns;
+        // 20 ms distinguishes genuine gaps or jumps (loopback pauses, device
+        // switches, post-stall bursts) from ordinary hardware clock drift.
+        largeJumpFrames = Math.Max(1, format.SampleRate / 50);
+        // 2 ms sustained drift triggers gentle click-free resampling (<= 1%)
+        // so two independent device clocks stay within a few ms of QPC and
+        // never flip causal echo order downstream.
+        smallDriftFrames = Math.Max(1, format.SampleRate / 500);
+        // On digital silence we can snap 1 ms+ drift cleanly with no artifact.
+        silentSnapFrames = Math.Max(1, format.SampleRate / 1000);
         writer = file;
         zeros = new byte[Math.Max(format.BlockAlign, format.AverageBytesPerSecond / 10 / format.BlockAlign * format.BlockAlign)];
         drain = Task.Run(DrainAsync);
@@ -314,8 +329,22 @@ internal sealed class TrackWriter : IDisposable
     {
         var copy = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Max(1, buffer.Length));
         buffer.CopyTo(copy);
-        var at = qpc100ns > 0 && !timestampError ? qpc100ns : Now100ns();
-        if (!packets.Writer.TryWrite(new Packet(copy, buffer.Length, silent, at)))
+        var valid = qpc100ns > 0 && !timestampError;
+        long at;
+        if (valid)
+        {
+            at = qpc100ns;
+        }
+        else
+        {
+            // When falling back to wall-clock time on the capture callback,
+            // shift back by the packet duration so `at` marks the packet start
+            // like WASAPI's pu64QPCPosition.
+            var packetFrames = buffer.Length / format.BlockAlign;
+            var duration100ns = packetFrames * 10_000_000L / format.SampleRate;
+            at = Now100ns() - duration100ns;
+        }
+        if (!packets.Writer.TryWrite(new Packet(copy, buffer.Length, silent, at, valid)))
             System.Buffers.ArrayPool<byte>.Shared.Return(copy);
     }
 
@@ -342,27 +371,188 @@ internal sealed class TrackWriter : IDisposable
 
     private void WritePacket(Packet packet)
     {
-        var expected = (packet.At100ns - origin100ns) * format.SampleRate / 10_000_000;
-        var missing = expected - framesWritten;
-        // Anything under 50 ms is the ordinary jitter of packet timestamps.
-        if (missing > format.SampleRate / 20)
+        var blockAlign = format.BlockAlign;
+        var packetFrames = packet.Length / blockAlign;
+        if (packetFrames <= 0) return;
+
+        var maxGapFrames = MaximumGap100ns * format.SampleRate / 10_000_000;
+        var expected = (long)Math.Round((packet.At100ns - origin100ns) * (double)format.SampleRate / 10_000_000.0);
+
+        // First packet: align to the exact QPC origin with zero deadband.
+        // Skipping sub-50 ms initial offsets used to leave mic and system
+        // permanently misaligned by tens of milliseconds from frame 0.
+        if (!hasAlignedStart)
         {
-            var gap = Math.Min(missing, MaximumGap100ns * format.SampleRate / 10_000_000);
-            WriteSilence(gap * format.BlockAlign);
-            framesWritten += gap;
+            hasAlignedStart = true;
+            smoothedDriftFrames = 0;
+            if (expected > 0)
+            {
+                var gap = Math.Min(expected, maxGapFrames);
+                WriteSilence(gap * blockAlign);
+                framesWritten += gap;
+                WriteRaw(packet, 0, packetFrames);
+            }
+            else if (expected < 0)
+            {
+                var trim = Math.Min(-expected, packetFrames);
+                var keep = packetFrames - trim;
+                if (keep > 0) WriteRaw(packet, (int)trim, (int)keep);
+            }
+            else
+            {
+                WriteRaw(packet, 0, packetFrames);
+            }
+            MaybeFlush(packet.At100ns);
+            return;
         }
-        if (packet.Silent) WriteSilence(packet.Length);
+
+        // Ignore unreliable WASAPI timestamps for drift adjustment rather than
+        // letting a flagged glitch corrupt track timing.
+        if (!packet.TimestampValid)
+        {
+            WriteRaw(packet, 0, packetFrames);
+            MaybeFlush(packet.At100ns);
+            return;
+        }
+
+        var drift = expected - framesWritten;
+
+        if (drift >= largeJumpFrames)
+        {
+            trimmingExcess = false;
+            var gap = Math.Min(drift, maxGapFrames);
+            WriteSilence(gap * blockAlign);
+            framesWritten += gap;
+            smoothedDriftFrames = 0;
+            WriteRaw(packet, 0, packetFrames);
+        }
+        else if (drift <= -largeJumpFrames || (trimmingExcess && drift < 0))
+        {
+            trimmingExcess = true;
+            var drop = Math.Min(-drift, packetFrames);
+            var keep = packetFrames - drop;
+            smoothedDriftFrames = 0;
+            if (drop < packetFrames) trimmingExcess = false;
+            if (keep > 0) WriteRaw(packet, (int)drop, (int)keep);
+        }
+        else if (packet.Silent)
+        {
+            trimmingExcess = false;
+            if (drift >= silentSnapFrames)
+            {
+                WriteSilence((drift + packetFrames) * blockAlign);
+                framesWritten += drift + packetFrames;
+                smoothedDriftFrames = 0;
+            }
+            else if (drift <= -silentSnapFrames)
+            {
+                var keep = Math.Max(0, packetFrames + drift);
+                if (keep > 0)
+                {
+                    WriteSilence(keep * blockAlign);
+                    framesWritten += keep;
+                }
+                smoothedDriftFrames = 0;
+            }
+            else
+            {
+                WriteSilence(packetFrames * blockAlign);
+                framesWritten += packetFrames;
+            }
+        }
         else
         {
-            writer.Write(packet.Data, 0, packet.Length);
+            trimmingExcess = false;
+            // Smooth out single-packet WASAPI timestamp jitter; only correct
+            // sustained hardware clock drift, and slew at <= 1% per packet via
+            // linear resampling so speech stays click-free.
+            smoothedDriftFrames = smoothedDriftFrames * 0.8 + drift * 0.2;
+            if (Math.Abs(smoothedDriftFrames) >= smallDriftFrames
+                && Math.Sign(drift) == Math.Sign(smoothedDriftFrames))
+            {
+                var maxStep = Math.Max(1, packetFrames / 100);
+                var delta = Math.Clamp((int)Math.Round(smoothedDriftFrames), -maxStep, maxStep);
+                var targetFrames = Math.Max(1, packetFrames + delta);
+                WriteResampled(packet, packetFrames, targetFrames);
+                smoothedDriftFrames -= (targetFrames - packetFrames);
+            }
+            else
+            {
+                WriteRaw(packet, 0, packetFrames);
+            }
         }
-        framesWritten += packet.Length / format.BlockAlign;
+
+        MaybeFlush(packet.At100ns);
+    }
+
+    private void WriteRaw(Packet packet, int startFrame, int frameCount)
+    {
+        var byteCount = frameCount * format.BlockAlign;
+        if (packet.Silent) WriteSilence(byteCount);
+        else writer.Write(packet.Data, startFrame * format.BlockAlign, byteCount);
+        framesWritten += frameCount;
+    }
+
+    private void WriteResampled(Packet packet, int sourceFrames, int targetFrames)
+    {
+        if (sourceFrames == targetFrames)
+        {
+            WriteRaw(packet, 0, sourceFrames);
+            return;
+        }
+        var blockAlign = format.BlockAlign;
+        if (format.Encoding != WaveFormatEncoding.IeeeFloat || format.BitsPerSample != 32 || sourceFrames < 2)
+        {
+            if (targetFrames > sourceFrames)
+            {
+                WriteSilence((targetFrames - sourceFrames) * blockAlign);
+                framesWritten += targetFrames - sourceFrames;
+                WriteRaw(packet, 0, sourceFrames);
+            }
+            else
+            {
+                WriteRaw(packet, sourceFrames - targetFrames, targetFrames);
+            }
+            return;
+        }
+
+        var channels = format.Channels;
+        var outBytes = targetFrames * blockAlign;
+        var rented = System.Buffers.ArrayPool<byte>.Shared.Rent(outBytes);
+        try
+        {
+            var src = MemoryMarshal.Cast<byte, float>(packet.Data.AsSpan(0, sourceFrames * blockAlign));
+            var dst = MemoryMarshal.Cast<byte, float>(rented.AsSpan(0, outBytes));
+            var scale = targetFrames > 1 ? (double)(sourceFrames - 1) / (targetFrames - 1) : 0.0;
+            for (var i = 0; i < targetFrames; i++)
+            {
+                var pos = i * scale;
+                var idx0 = (int)pos;
+                var idx1 = Math.Min(idx0 + 1, sourceFrames - 1);
+                var frac = (float)(pos - idx0);
+                var s0 = idx0 * channels;
+                var s1 = idx1 * channels;
+                var d = i * channels;
+                for (var ch = 0; ch < channels; ch++)
+                    dst[d + ch] = src[s0 + ch] + (src[s1 + ch] - src[s0 + ch]) * frac;
+            }
+            writer.Write(rented, 0, outBytes);
+            framesWritten += targetFrames;
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private void MaybeFlush(long at100ns)
+    {
         // Flush rewrites the header's lengths, so a crash leaves a file every
         // reader can open with all but the last few seconds in it.
-        if (packet.At100ns - lastFlush100ns > TimeSpan.FromSeconds(5).Ticks)
+        if (at100ns - lastFlush100ns > TimeSpan.FromSeconds(5).Ticks)
         {
             writer.Flush();
-            lastFlush100ns = packet.At100ns;
+            lastFlush100ns = at100ns;
         }
     }
 
