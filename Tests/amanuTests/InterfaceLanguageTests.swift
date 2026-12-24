@@ -365,11 +365,13 @@ struct InterfaceLanguageTests {
             speaker: .them, text: "amanu", startMilliseconds: 10, epoch: transcript.epoch)
 
         func snapshot(
-            recording: Bool, status: LiveTranscriptionCoordinator.Status
+            recording: Bool,
+            status: LiveTranscriptionCoordinator.Status,
+            provider: LiveTranscriptionProvider = .local
         ) -> LiveTranscriptionCoordinator.Snapshot {
             LiveTranscriptionCoordinator.Snapshot(
                 isRecording: recording, isEnabled: true,
-                entries: transcript.entries, status: status)
+                entries: transcript.entries, status: status, provider: provider)
         }
 
         // A failure carries a message from CoreML, which arrives in whatever
@@ -380,6 +382,12 @@ struct InterfaceLanguageTests {
         for status in statuses {
             window.updateLive(snapshot(recording: true, status: status))
             read()
+        }
+        for provider in [LiveTranscriptionProvider.gemini, .openai, .deepgram] {
+            for status in [LiveTranscriptionCoordinator.Status.loading, .live, .overloaded] {
+                window.updateLive(snapshot(recording: true, status: status, provider: provider))
+                read()
+            }
         }
 
         // And after the recording, where the folded-away transcript keeps a
@@ -594,6 +602,7 @@ struct InterfaceLanguageTests {
         // Names of things, and the shape of a key nobody translates.
         let names = [
             "AssemblyAI", "OpenAI", "OpenAI-compatible", "ElevenLabs", "Anthropic", "Claude Code", "Codex", "Ollama",
+            "Gemini", "Deepgram",
             "sk-ant-…", "sk-…", "amanu",
             // The models, named the way their release notes name them.
             "parakeet v3", "parakeet v2", "NVIDIA nemotron",

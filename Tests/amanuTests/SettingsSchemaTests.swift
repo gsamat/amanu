@@ -231,8 +231,9 @@ struct SettingsSchemaTests {
             "transcription.local_engine",
             "transcription.language_mode",
             "transcription.language",
-            // The live-transcript switch — Apple Silicon only, on both sides.
+            // The live-transcript switch and provider picker.
             "live_transcription.enabled",
+            "live_transcription.provider",
             // Files: the switch, and the folder chosen with an open panel.
             "keep_audio",
             "recordings_dir",

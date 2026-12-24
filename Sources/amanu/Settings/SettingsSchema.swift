@@ -149,8 +149,23 @@ enum SettingsSchema {
     }
 
     private static func localModelEntries(supported: Bool) -> [Entry] {
+        let liveEntries = [
+            Entry(["live_transcription", "enabled"],
+                  localised("Show a live transcript", "Показывать расшифровку по ходу встречи"),
+                  localised(
+                      "Streams live captions while a meeting is being recorded, locally or through a cloud provider.",
+                      "Показывает расшифровку по ходу встречи — локально или через облачный провайдер."),
+                  .toggle, default: false, askedInSetup: true),
+            Entry(["live_transcription", "provider"],
+                  localised("Live transcript provider", "Провайдер расшифровки на лету"),
+                  localised(
+                      "local runs NVIDIA Nemotron on Apple Silicon; gemini, openai, and deepgram stream audio over WebSockets.",
+                      "local запускает NVIDIA Nemotron на Apple Silicon; gemini, openai и deepgram передают аудио по WebSocket."),
+                  .choice(["local", "gemini", "openai", "deepgram"]),
+                  default: "local", askedInSetup: true),
+        ]
         guard supported else {
-            return [
+            return liveEntries + [
                 Entry(["transcription", "engine"], localised("Engine", "Движок"),
                       localised(
                           "auto: the cloud engine when there's a key and the network answers, local Whisper or GigaAM otherwise; parakeet needs Apple Silicon.",
@@ -171,13 +186,7 @@ enum SettingsSchema {
                       default: "whisper", askedInSetup: true),
             ]
         }
-        return [
-            Entry(["live_transcription", "enabled"],
-                  localised("Show a live transcript", "Показывать расшифровку по ходу встречи"),
-                  localised(
-                      "Uses an additional local NVIDIA model while a meeting is being recorded.",
-                      "Пока идёт запись, работает ещё одна локальная модель NVIDIA."),
-                  .toggle, default: false, askedInSetup: true),
+        return liveEntries + [
             Entry(["transcription", "engine"], localised("Engine", "Движок"),
                   localised(
                       "auto: the cloud engine when there's a key and the network answers, parakeet otherwise.",
@@ -375,6 +384,36 @@ enum SettingsSchema {
                       "Where the ElevenLabs key is read from. ELEVENLABS_API_KEY wins over it.",
                       "Откуда читается ключ ElevenLabs. ELEVENLABS_API_KEY важнее."),
                   .text, describedAs: "~/.config/amanu/keys/elevenlabs"),
+            Entry(["live_transcription", "gemini", "model"],
+                  localised("Gemini live model", "Live-модель Gemini"),
+                  localised(
+                      "Google Gemini Live API model for real-time captions.",
+                      "Модель Google Gemini Live API для расшифровки на лету."),
+                  .text, default: "gemini-transcribe-live-1"),
+            Entry(["live_transcription", "gemini", "api_key_path"],
+                  localised("Gemini key file", "Файл ключа Gemini"),
+                  localised(
+                      "Where the Gemini key is read from. GEMINI_API_KEY or GOOGLE_API_KEY wins over it.",
+                      "Откуда читается ключ Gemini. GEMINI_API_KEY или GOOGLE_API_KEY важнее."),
+                  .text, describedAs: "~/.config/amanu/keys/gemini"),
+            Entry(["live_transcription", "openai", "model"],
+                  localised("OpenAI live model", "Live-модель OpenAI"),
+                  localised(
+                      "OpenAI Realtime API model for live captions. Reuses your OpenAI API key.",
+                      "Модель OpenAI Realtime API для расшифровки на лету. Использует тот же ключ OpenAI."),
+                  .text, default: "gpt-live-transcribe"),
+            Entry(["live_transcription", "deepgram", "model"],
+                  localised("Deepgram live model", "Live-модель Deepgram"),
+                  localised(
+                      "Deepgram streaming model: nova-3 on /v1/listen or flux-general-multi on /v2/listen.",
+                      "Потоковая модель Deepgram: nova-3 через /v1/listen или flux-general-multi через /v2/listen."),
+                  .text, default: "nova-3"),
+            Entry(["live_transcription", "deepgram", "api_key_path"],
+                  localised("Deepgram key file", "Файл ключа Deepgram"),
+                  localised(
+                      "Where the Deepgram key is read from. DEEPGRAM_API_KEY wins over it.",
+                      "Откуда читается ключ Deepgram. DEEPGRAM_API_KEY важнее."),
+                  .text, describedAs: "~/.config/amanu/keys/deepgram"),
         ]),
 
         Section(title: localised("Summaries", "Саммари"), entries: [
@@ -799,8 +838,7 @@ enum SettingsSchema {
     static var unrenderedLocalModelKeys: [String] {
         Platform.supportsAppleSiliconModels
             ? []
-            : ["live_transcription.enabled", "transcription.model",
-               "transcription.local_diarization"]
+            : ["transcription.model", "transcription.local_diarization"]
     }
 
     /// Every key the program understands, as `a.b` strings — used to spot

@@ -501,9 +501,9 @@ struct SetupTests {
         let panel = try #require(NSApp.windows.last { $0.title == "amanu setup" })
         let keyFields = panel.contentView?.allDescendants
             .compactMap { $0 as? NSSecureTextField } ?? []
-        // Both of them: the cloud key and the summary key sit under the same
-        // default button and had the same problem.
-        #expect(keyFields.count == 2)
+        // All three of them: the cloud key, the live key and the summary key sit
+        // under the same default button and have the same problem.
+        #expect(keyFields.count == 3)
 
         let editor = NSTextView()
         for field in keyFields {

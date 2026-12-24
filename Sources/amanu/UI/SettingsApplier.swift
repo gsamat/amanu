@@ -18,13 +18,20 @@ final class SettingsApplier {
     /// The runtime-changeable settings, as they stood at the last look.
     struct Snapshot: Equatable {
         var liveTranscription: Bool
+        var liveTranscriptionProvider: String = "local"
+        var liveTranscriptionModel: String = ""
+        var liveTranscriptionKeyReady: Bool = true
         var menuBarIcon: Bool
         var dockIcon: Bool
         var recordingsRoot: URL
 
         static func read() -> Snapshot {
-            Snapshot(
+            let provider = Config.liveTranscriptionProvider()
+            return Snapshot(
                 liveTranscription: Config.liveTranscriptionEnabled(),
+                liveTranscriptionProvider: provider.rawValue,
+                liveTranscriptionModel: provider.configuredModel(),
+                liveTranscriptionKeyReady: Credentials.hasLiveKey(for: provider),
                 menuBarIcon: Config.menuBarIcon(),
                 dockIcon: Config.dockIcon(),
                 recordingsRoot: Config.resolveRoot(cliOverride: nil).standardizedFileURL)
@@ -41,7 +48,12 @@ final class SettingsApplier {
     /// What changed between two looks, in the order it is best applied.
     static func changes(from old: Snapshot, to new: Snapshot) -> [Change] {
         var found: [Change] = []
-        if old.liveTranscription != new.liveTranscription {
+        if old.liveTranscription != new.liveTranscription
+            || (new.liveTranscription && (
+                old.liveTranscriptionProvider != new.liveTranscriptionProvider
+                || old.liveTranscriptionModel != new.liveTranscriptionModel
+                || (!old.liveTranscriptionKeyReady && new.liveTranscriptionKeyReady)
+            )) {
             found.append(.liveTranscription(new.liveTranscription))
         }
         if old.menuBarIcon != new.menuBarIcon || old.dockIcon != new.dockIcon {

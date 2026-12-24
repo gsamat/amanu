@@ -144,7 +144,8 @@ indefensible whatever it taught us.
 Resent with every event, so it is never stale:
 
 `analytics_schema_version`, `app_version`, `macos_version` or `windows_version`, `arch`,
-`interface_language`, `live_transcription`, `speaker_names`, `auto_record`,
+`interface_language`, `live_transcription`, `live_transcription_provider`,
+`speaker_names`, `auto_record`,
 `transcription_engine`, `transcription_enabled`,
 `transcription_cloud_provider`, `summary_backend`, `summary_enabled`,
 `speaker_names_backend`, `keep_audio`.

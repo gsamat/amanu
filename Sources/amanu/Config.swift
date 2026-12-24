@@ -175,21 +175,62 @@ enum Config {
         flag(.whisperVAD, in: load())
     }
 
-    /// Whether a meeting should feed the optional local streaming model while
-    /// it is being recorded. This is deliberately opt-in: recording and the
-    /// canonical post-meeting transcript do not depend on the extra model.
+    /// Whether a meeting should run live transcription while it is being
+    /// recorded. Deliberately opt-in: recording and the canonical post-meeting
+    /// transcript do not depend on live transcription.
     ///
-    /// The streaming model is local-only, so on a Mac without local models the
-    /// answer is no whatever the config says — read here rather than at every
-    /// call site, because a stored `true` from a migrated config is otherwise
-    /// indistinguishable from a switch the person just flipped.
+    /// On a Mac without local models, the local Nemotron provider cannot run,
+    /// while cloud live providers (`gemini`, `openai`, `deepgram`) still work.
     static func liveTranscriptionEnabled() -> Bool {
         liveTranscriptionEnabled(in: load())
     }
 
     static func liveTranscriptionEnabled(in json: [String: Any]?) -> Bool {
-        guard Platform.supportsLocalModels else { return false }
-        return flag(.liveTranscription, in: json)
+        liveTranscriptionEnabled(in: json, supportsLocalModels: Platform.supportsLocalModels)
+    }
+
+    static func liveTranscriptionEnabled(
+        in json: [String: Any]?, supportsLocalModels: Bool
+    ) -> Bool {
+        guard flag(.liveTranscription, in: json) else { return false }
+        let provider = liveTranscriptionProvider(in: json)
+        return provider != .local || supportsLocalModels
+    }
+
+    static func liveTranscriptionProvider() -> LiveTranscriptionProvider {
+        liveTranscriptionProvider(in: load())
+    }
+
+    /// Reads `live_transcription.provider`. Never substitutes a cloud provider
+    /// when the setting is absent or `"local"`, so a migrated local-only config
+    /// cannot silently upload audio to a cloud service on Intel Macs.
+    static func liveTranscriptionProvider(in json: [String: Any]?) -> LiveTranscriptionProvider {
+        let configured = string(.liveTranscriptionProvider, in: json).trimmed.lowercased()
+        return LiveTranscriptionProvider(rawValue: configured) ?? .local
+    }
+
+    static func liveTranscriptionGeminiModel() -> String {
+        liveTranscriptionGeminiModel(in: load())
+    }
+
+    static func liveTranscriptionGeminiModel(in json: [String: Any]?) -> String {
+        string(.liveTranscriptionGeminiModel, in: json).trimmed
+    }
+
+    static func liveTranscriptionOpenAIModel() -> String {
+        liveTranscriptionOpenAIModel(in: load())
+    }
+
+    static func liveTranscriptionOpenAIModel(in json: [String: Any]?) -> String {
+        string(.liveTranscriptionOpenAIModel, in: json).trimmed
+    }
+
+    static func liveTranscriptionDeepgramModel() -> String {
+        liveTranscriptionDeepgramModel(in: load())
+    }
+
+    static func liveTranscriptionDeepgramModel(in json: [String: Any]?) -> String {
+        string(.liveTranscriptionDeepgramModel, in: json).trimmed
     }
 
     /// amanu's own key drawer: one directory, mode 0700, one file per
@@ -207,6 +248,8 @@ enum Config {
     static var openAIKeyPath: URL { keysDir.appendingPathComponent("openai") }
     static var elevenLabsKeyPath: URL { keysDir.appendingPathComponent("elevenlabs") }
     static var anthropicKeyPath: URL { keysDir.appendingPathComponent("anthropic") }
+    static var geminiKeyPath: URL { keysDir.appendingPathComponent("gemini") }
+    static var deepgramKeyPath: URL { keysDir.appendingPathComponent("deepgram") }
 
     /// Where the rest of a machine's toolchain tends to keep the same secret.
     /// Read-only as far as amanu is concerned.
@@ -219,6 +262,8 @@ enum Config {
     static var openAISharedKeyPaths: [URL] { sharedKeyPaths("openai") }
     static var elevenLabsSharedKeyPaths: [URL] { sharedKeyPaths("elevenlabs") }
     static var anthropicSharedKeyPaths: [URL] { sharedKeyPaths("anthropic") }
+    static var geminiSharedKeyPaths: [URL] { sharedKeyPaths("gemini") }
+    static var deepgramSharedKeyPaths: [URL] { sharedKeyPaths("deepgram") }
 
     private static func sharedKeyPaths(_ service: String) -> [URL] {
         Home.current.sharedKeyFiles(for: service)
@@ -274,6 +319,37 @@ enum Config {
             return secret(at: configured)
         }
         return secret(at: elevenLabsKeyPath) ?? secret(atAnyOf: elevenLabsSharedKeyPaths)
+    }
+
+    static func geminiKey() -> String? {
+        if let env = Home.current.variable("GEMINI_API_KEY"), !env.trimmed.isEmpty {
+            return env.trimmed
+        }
+        let json = load()
+        if let configured = text(.liveTranscriptionGeminiKeyPath, in: json)?.trimmed {
+            return secret(at: Home.current.expanding(configured))
+        }
+        if let saved = secret(at: geminiKeyPath) ?? secret(atAnyOf: geminiSharedKeyPaths) {
+            return saved
+        }
+        // GOOGLE_API_KEY is often set for unrelated tools (Maps, Vertex), so keep
+        // it as the last fallback rather than shadowing a Gemini key saved in Setup.
+        if let fallback = Home.current.variable("GOOGLE_API_KEY"), !fallback.trimmed.isEmpty {
+            return fallback.trimmed
+        }
+        return nil
+    }
+
+    static func deepgramKey() -> String? {
+        if let env = Home.current.variable("DEEPGRAM_API_KEY"),
+           !env.trimmed.isEmpty {
+            return env.trimmed
+        }
+        let json = load()
+        if let configured = text(.liveTranscriptionDeepgramKeyPath, in: json)?.trimmed {
+            return secret(at: Home.current.expanding(configured))
+        }
+        return secret(at: deepgramKeyPath) ?? secret(atAnyOf: deepgramSharedKeyPaths)
     }
 
     /// Apple voice processing (acoustic echo cancellation) on the mic, so
