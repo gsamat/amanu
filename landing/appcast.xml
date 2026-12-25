@@ -6,27 +6,28 @@
         <description>Updates for amanu, a local-first meeting recorder for macOS.</description>
         <language>en</language>
         <item>
-            <title>0.6.7</title>
-            <pubDate>Sun, 13 Dec 2026 22:02:07 +0000</pubDate>
+            <title>0.6.8</title>
+            <pubDate>Fri, 25 Dec 2026 01:27:18 +0000</pubDate>
             <sparkle:minimumSystemVersion>14.2</sparkle:minimumSystemVersion>
-            <description><![CDATA[<h2>amanu 0.6.7</h2>
+            <description><![CDATA[<h2>amanu 0.6.8</h2>
 <ul>
-<li>Upgraded local Russian transcription to <strong>GigaAM v4</strong> (<code>gigaam-v4-e2e-rnnt-Q8_0.gguf</code>, ~243 MiB) on <code>transcribe.cpp</code> 0.6.0, with automatic cleanup of leftover GigaAM v3 weights on upgrade or deletion.</li>
-<li>Enabled native long-form transcription for GigaAM (<code>TRANSCRIBE_FEATURE_LONG_FORM</code>): recordings are passed whole instead of split into blind 20-second chunks, removing garbled words at chunk seams and failures on sub-20 ms trailing tails, while grouping token-level timestamps into timed segments for accurate two-track speaker interleaving.</li>
-<li>Fixed calendar matching for back-to-back calls: ended events are no longer matched to newly started recordings, overlapping ties prefer non-declined, accepted, and confirmed calls, and a fresh microphone-triggered recording starting up to 3 minutes early hands off from an already-handled call to the next back-to-back slot.</li>
-<li>Added <strong>Command-Delete</strong> (<code>⌘⌫</code> and forward delete) in the <strong>Recordings</strong> window while the list holds focus (keeping speaker-name text editing untouched), with Trash confirmation, double-delete protection, and selection preserved at the same row position after removal.</li>
-<li>Added optional <strong>Claude Code</strong> and <strong>Codex</strong> CLI model and reasoning effort overrides under <strong>Settings → Advanced</strong> (<code>summary.claude_cli_model</code>, <code>summary.claude_cli_effort</code>, <code>summary.codex_cli_model</code>, <code>summary.codex_cli_effort</code>), keeping Setup uncluttered and preserving backwards-compatible fallback from <code>summary.model</code>.</li>
+<li>Added full-text search across your recordings archive in the <strong>Recordings</strong> window (<code>⌘F</code> to focus, live filtering with match highlighting in summaries and transcripts) and on the command line via <code>amanu search</code> with <code>--in</code>, <code>--speaker</code>, <code>--since</code>, <code>--max-hits</code>, and <code>--json</code>.</li>
+<li>Added optional cloud live transcription providers on macOS alongside local NVIDIA Nemotron: <strong>Google Gemini</strong> (<code>gemini-transcribe-live-1</code>), <strong>OpenAI</strong> (<code>gpt-live-transcribe</code>), and <strong>Deepgram</strong> (<code>nova-3</code> and <code>flux-general-multi</code>). Local mode remains the default so no audio leaves your Mac unless you explicitly choose a cloud provider.</li>
+<li>Fixed a <strong>GigaAM v4</strong> segment-grouping bug where delayed punctuation emitted after a long pause could merge separate speaker turns and stretch timestamps across silence.</li>
+<li>Improved macOS microphone resilience when a call app (such as Zoom) holds a USB headset whose tap fails to deliver audio buffers: Amanu now verifies real buffer delivery, retreats from a silent non-default device to the system default with exponential retry backoff, and shows a persistent warning in the status window while a track is stalled.</li>
+<li>Fixed <strong>In the Dock</strong> icon hiding: turning it off no longer drops open Amanu windows behind other apps, reopening Amanu from Spotlight or Finder keeps the Dock icon hidden and brings the window forward, and the first Dock click on a fresh install is no longer swallowed.</li>
+<li>Fixed multichannel cloud transcription (AssemblyAI, ElevenLabs) to collapse surviving microphone labels to <code>me</code> and skip digitally silent tracks, and reduced idle Core Audio polling overhead.</li>
 </ul>
 <h3>Compatibility</h3>
 <ul>
-<li>Universal binary for Apple Silicon and Intel Macs running macOS 14.2 or later. Local Whisper and GigaAM run on both Apple Silicon and Intel CPUs; Parakeet, live transcription, and local speaker diarization require Apple Silicon. Intel support has not been tested on physical hardware.</li>
+<li>Universal binary for Apple Silicon and Intel Macs running macOS 14.2 or later. Local Whisper and GigaAM run on both Apple Silicon and Intel CPUs, and cloud live transcription works on both; Parakeet, local Nemotron live transcription, and local speaker diarization require Apple Silicon. Intel Macs require a cloud transcription key for cloud engines and have not been tested on physical hardware.</li>
 </ul>]]></description>
             <enclosure
-                url="https://github.com/gsamat/amanu/releases/download/v0.6.7/amanu-v0.6.7-macos-universal.dmg"
-                sparkle:version="476"
-                sparkle:shortVersionString="0.6.7"
-                sparkle:edSignature="L4dSCbPj6q+AkN/F45XJvfM0PZwmJ4/9zHBIUBwG7KCD57yDLkwcECApWaBm4ueLkSiogBagFve9+ECrfOVMCw=="
-                length="26743176"
+                url="https://github.com/gsamat/amanu/releases/download/v0.6.8/amanu-v0.6.8-macos-universal.dmg"
+                sparkle:version="490"
+                sparkle:shortVersionString="0.6.8"
+                sparkle:edSignature="tgXlcU91iaIf2lI6YH/SbbW5o/mx4l65bss6FQmDB720W+cwDJAsc2a4J2SN60XeUq6YQReAv6Jp21HGzXGxCw=="
+                length="27147311"
                 type="application/octet-stream" />
         </item>
     </channel>
