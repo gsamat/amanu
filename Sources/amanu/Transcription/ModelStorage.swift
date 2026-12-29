@@ -27,6 +27,7 @@ struct ModelStorage {
             case parakeet
             case whisper
             case gigaAM
+            case tinyASR
             case live
         }
 
@@ -47,6 +48,7 @@ struct ModelStorage {
 
     private let live: LiveTranscriptionModelStore
     private let whisper: WhisperModelStore
+    private let tinyASR: TinyASRModelStore
     private let gigaAM: GigaAMModelStore
     private let parakeetCache: @Sendable (AsrModelVersion) -> URL
 
@@ -54,6 +56,7 @@ struct ModelStorage {
         live: LiveTranscriptionModelStore = LiveTranscriptionModelStore(),
         whisper: WhisperModelStore = WhisperModelStore(),
         gigaAM: GigaAMModelStore = GigaAMModelStore(),
+        tinyASR: TinyASRModelStore = TinyASRModelStore(),
         parakeetCache: @escaping @Sendable (AsrModelVersion) -> URL = {
             AsrModels.defaultCacheDirectory(for: $0)
         }
@@ -61,6 +64,7 @@ struct ModelStorage {
         self.live = live
         self.whisper = whisper
         self.gigaAM = gigaAM
+        self.tinyASR = tinyASR
         self.parakeetCache = parakeetCache
     }
 
@@ -90,6 +94,7 @@ struct ModelStorage {
         }
         models.append(whisperModel())
         models.append(gigaAMModel())
+        models.append(tinyASRModel())
         let live = liveModel()
         if appleSilicon || live.isDownloaded {
             models.append(live)
@@ -123,6 +128,15 @@ struct ModelStorage {
             directory: gigaAM.directory,
             bytes: gigaAM.bytesOnDisk,
             advertisedBytes: Int(GigaAMModelStore.advertisedDownloadBytes))
+    }
+
+    func tinyASRModel() -> Model {
+        Model(
+            kind: .tinyASR,
+            name: "TinyASR",
+            directory: tinyASR.directory,
+            bytes: tinyASR.bytesOnDisk,
+            advertisedBytes: Int(TinyASRModelStore.downloadBytes))
     }
 
     func liveModel() -> Model {
@@ -163,12 +177,13 @@ struct ModelStorage {
         liveEnabled: Bool
     ) -> [(path: [String], value: Any?)] {
         switch kind {
-        case .parakeet, .whisper, .gigaAM:
+        case .parakeet, .whisper, .gigaAM, .tinyASR:
             let deleted: String
             switch kind {
             case .parakeet: deleted = "parakeet"
             case .whisper: deleted = "whisper"
             case .gigaAM: deleted = "gigaam"
+            case .tinyASR: deleted = "tinyasr"
             case .live: preconditionFailure("handled below")
             }
             guard choice.local, choice.localEngine == deleted else { return [] }

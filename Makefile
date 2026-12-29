@@ -77,7 +77,7 @@ ifeq ($(strip $(SIGN_ID)),)
 SIGN_ID := -
 endif
 
-.PHONY: all build localvqe verify-localvqe app icon run-app identities verify clean release release-dry
+.PHONY: all build tinyasr localvqe verify-localvqe app icon run-app identities verify clean release release-dry
 
 all: app
 
@@ -87,7 +87,10 @@ localvqe:
 verify-localvqe: localvqe
 	@scripts/verify-localvqe.py
 
-build: localvqe
+tinyasr:
+	@AMANU_MINIMUM_MACOS=$(MINIMUM_MACOS) scripts/build-tinyasr.sh
+
+build: localvqe tinyasr
 	swift build -c release --arch arm64 --arch x86_64
 
 # Drawn from the same feather the menu bar uses, so the Dock, the window and
@@ -114,6 +117,7 @@ app: build $(ICON)
 	@mkdir -p $(APP)/Contents/Resources/Licenses
 	@cp LICENSE $(APP)/Contents/Resources/LICENSE
 	@cp THIRD-PARTY-NOTICES.md $(APP)/Contents/Resources/
+	@cp .build/tinyasr/source/LICENSE $(APP)/Contents/Resources/Licenses/TinyASR-LICENSE
 	@cp $(LOCALVQE_ROOT)/licenses/LocalVQE-LICENSE $(APP)/Contents/Resources/Licenses/
 	@cp $(LOCALVQE_ROOT)/licenses/ggml-LICENSE $(APP)/Contents/Resources/Licenses/
 	@cp .build/checkouts/FluidAudio/LICENSE \

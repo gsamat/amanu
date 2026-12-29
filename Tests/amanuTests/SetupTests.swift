@@ -797,8 +797,13 @@ struct SetupTests {
         #expect(copy(gigaAM).contains {
             $0.contains("Alternative for Russian") && $0.contains("255 MB")
         })
-        for id in ["parakeet", "whisper", "gigaam"] {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        for id in ["parakeet", "whisper", "gigaam", "tinyasr"] {
             let card = try #require(cards.first { $0.id == id })
+            for label in card.allDescendants.compactMap({ $0 as? NSTextField }) where !label.isHidden {
+                let frame = label.convert(label.bounds, to: card)
+                #expect(frame.minX >= 0 && frame.maxX <= card.bounds.width, "\(id): \(label.stringValue)")
+            }
             #expect(card.allDescendants.compactMap { $0 as? NSButton }.contains {
                 $0.identifier?.rawValue == "transcription.download.\(id)"
             })

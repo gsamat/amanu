@@ -82,6 +82,10 @@ enum TranscriptionLanguagePolicy: Equatable, Sendable {
                 "This Parakeet model cannot fix the recognition language. Choose Auto or a different engine, such as Whisper.",
                 "Эта модель Parakeet не умеет фиксировать язык распознавания. Выберите «Автоматически» или другой движок, например Whisper."
             )
+        case "tinyasr" where !TinyASREngine.languages.contains(code):
+            return localised(
+                "TinyASR supports English, Russian and Ukrainian only.",
+                "TinyASR поддерживает только английский, русский и украинский языки.")
         case "gigaam" where code != "ru":
             return localised("GigaAM recognises Russian only.", "GigaAM распознаёт только русский язык.")
         case "whisper" where whisper_lang_id(code) < 0:

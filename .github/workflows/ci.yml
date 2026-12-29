@@ -25,6 +25,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - name: Build and verify LocalVQE assets
         run: make verify-localvqe
+      - name: Build TinyASR for both Mac architectures
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          make tinyasr
       - name: Swift tests
         # UI suites share NSApplication windows and configuration state.
         # A suite's .serialized trait does not serialize it against other suites.

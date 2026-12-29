@@ -21,7 +21,7 @@ enum Platform {
     /// Compatibility alias for Apple Silicon Core ML capabilities.
     static var supportsLocalModels: Bool { supportsAppleSiliconModels }
 
-    /// Whether at least one local transcription engine (Whisper or GigaAM) can
+    /// Whether at least one local transcription engine can
     /// run on this architecture.
     static let supportsAnyLocalEngine = true
 
@@ -31,7 +31,7 @@ enum Platform {
         appleSilicon: Bool = supportsAppleSiliconModels
     ) -> Bool {
         switch engine {
-        case "whisper", "gigaam": return true
+        case "whisper", "gigaam", "tinyasr": return true
         case "parakeet": return appleSilicon
         default: return false
         }

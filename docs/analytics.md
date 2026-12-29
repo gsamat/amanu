@@ -103,10 +103,10 @@ Every event also carries `surface`, which is `app` or `cli`.
 | `backend` | the summary backend's name |
 | `model` | a known public model name, or `default`, `custom`, `custom-local`, `unknown` |
 | `fallback_used` | true or false |
-| `from_engine`, `to_engine` | `assemblyai`, `openai`, `elevenlabs`, `parakeet`, `whisper`, `gigaam`, or `auto` when selection failed before an engine existed |
+| `from_engine`, `to_engine` | `assemblyai`, `openai`, `elevenlabs`, `parakeet`, `whisper`, `gigaam`, `tinyasr`, or `auto` when selection failed before an engine existed |
 | `component` | `system_audio`, `microphone`, or `unknown` |
 | `outcome` | `deferred` or `gave_up` |
-| `asset` | `runtime`, `parakeet-v2`, `parakeet-v3`, `gigaam-v3`, `whisper-large-v3-turbo`, or `nemotron-live` |
+| `asset` | `runtime`, `parakeet-v2`, `parakeet-v3`, `gigaam-v3`, `tinyasr-en-ru-uk`, `whisper-large-v3-turbo`, or `nemotron-live` |
 | `artifact` | `recordings_window`, `recordings_root`, or `session_folder` |
 | `reason` | `no_network`, `no_key`, `no_model`, `usage_limit`, `audio_missing`, `audio_too_short`, `refused`, `timed_out`, `http_error`, `quit`, `unknown` |
 | `setup_version` | which version of the setup window was completed |

@@ -418,6 +418,10 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             return localised(
                 "Local multilingual transcription with whisper.cpp.",
                 "Локальная многоязычная расшифровка через whisper.cpp.")
+        case .tinyASR:
+            return localised(
+                "Local transcription in English, Russian or Ukrainian.",
+                "Локальная расшифровка на английском, русском или украинском.")
         case .gigaAM:
             return localised(
                 "Local Russian transcription with transcribe.cpp.",
@@ -501,7 +505,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 "Скачается снова, если её опять включить.")
         }
         switch model.kind {
-        case .parakeet, .whisper, .gigaAM:
+        case .parakeet, .whisper, .gigaAM, .tinyASR:
             if choice.cloud {
                 return freed + localised(
                     "Transcribing on this Mac goes off with it, so meetings go to "
