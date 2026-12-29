@@ -77,7 +77,7 @@ ifeq ($(strip $(SIGN_ID)),)
 SIGN_ID := -
 endif
 
-.PHONY: all build tinyasr localvqe verify-localvqe app icon run-app identities verify clean release release-dry
+.PHONY: all build localvqe verify-localvqe app icon run-app identities verify clean release release-dry
 
 all: app
 
@@ -87,10 +87,7 @@ localvqe:
 verify-localvqe: localvqe
 	@scripts/verify-localvqe.py
 
-tinyasr:
-	@AMANU_MINIMUM_MACOS=$(MINIMUM_MACOS) scripts/build-tinyasr.sh
-
-build: localvqe tinyasr
+build: localvqe
 	swift build -c release --arch arm64 --arch x86_64
 
 # Drawn from the same feather the menu bar uses, so the Dock, the window and
@@ -117,9 +114,11 @@ app: build $(ICON)
 	@mkdir -p $(APP)/Contents/Resources/Licenses
 	@cp LICENSE $(APP)/Contents/Resources/LICENSE
 	@cp THIRD-PARTY-NOTICES.md $(APP)/Contents/Resources/
-	@cp .build/tinyasr/source/LICENSE $(APP)/Contents/Resources/Licenses/TinyASR-LICENSE
 	@cp $(LOCALVQE_ROOT)/licenses/LocalVQE-LICENSE $(APP)/Contents/Resources/Licenses/
 	@cp $(LOCALVQE_ROOT)/licenses/ggml-LICENSE $(APP)/Contents/Resources/Licenses/
+	@mkdir -p $(APP)/Contents/Resources/Licenses/TinyASRSwift
+	@cp -R .build/checkouts/TinyASRSwift/LICENSE .build/checkouts/TinyASRSwift/NOTICE \
+		.build/checkouts/TinyASRSwift/ThirdParty $(APP)/Contents/Resources/Licenses/TinyASRSwift/
 	@cp .build/checkouts/FluidAudio/LICENSE \
 		$(APP)/Contents/Resources/Licenses/FluidAudio-LICENSE
 	@cp .build/checkouts/FluidAudio/ThirdPartyLicenses/fastcluster-LICENSE.md \
@@ -146,7 +145,10 @@ app: build $(ICON)
 		&& test -s $(APP)/Contents/Resources/THIRD-PARTY-NOTICES.md \
 		&& test -s $(APP)/Contents/Resources/Models/localvqe-v1.4-aec-200K-f32.gguf \
 		&& test -s $(APP)/Contents/Resources/LocalVQE-verification.json \
-		&& test "$$(find $(APP)/Contents/Resources/Licenses -type f | wc -l | tr -d ' ')" = 12
+		&& test -s $(APP)/Contents/Resources/Licenses/TinyASRSwift/LICENSE \
+		&& test -s $(APP)/Contents/Resources/Licenses/TinyASRSwift/NOTICE \
+		&& test -s $(APP)/Contents/Resources/Licenses/TinyASRSwift/ThirdParty/Rust/COPYRIGHT-library.html \
+		&& test "$$(find $(APP)/Contents/Resources/Licenses -maxdepth 1 -type f | wc -l | tr -d ' ')" = 12
 	@test -n "$(SPARKLE_FW)" || (echo "Sparkle.framework not found — run swift build first"; exit 1)
 	@test -n "$(WHISPER_FW)" || (echo "whisper.framework not found — run swift build first"; exit 1)
 	@test -n "$(TRANSCRIBE_FW)" || (echo "CTranscribe.framework not found — run swift build first"; exit 1)

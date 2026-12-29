@@ -82,7 +82,7 @@ command -v node >/dev/null || die "Node.js is required for landing-page behavior
 step "1/8  tests"
 python3 -m unittest discover -s Tests/scripts -p 'test_*.py'
 python3 landing/tests/check.py
-make verify-localvqe tinyasr
+make verify-localvqe
 # Built just above, so the tests that use it must run rather than skip.
 AMANU_REQUIRE_LOCALVQE=1 swift test --no-parallel 2>&1 | tail -3
 

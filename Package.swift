@@ -1,9 +1,5 @@
 // swift-tools-version:6.0
-import Foundation
 import PackageDescription
-
-let tinyASR = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-    .appendingPathComponent(".build/tinyasr").path
 
 let package = Package(
     name: "amanu",
@@ -11,6 +7,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.3.0"),
         .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.7.0"),
+        .package(url: "https://github.com/cayde-6/TinyASRSwift.git", exact: "0.1.0"),
         .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.6.0"),
     ],
     targets: [
@@ -19,18 +16,17 @@ let package = Package(
             dependencies: [
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "TinyASR", package: "TinyASRSwift"),
                 .product(name: "Sparkle", package: "Sparkle"),
                 "WhisperFramework",
                 "TranscribeCppFramework",
                 "AmanuObjC",
-                "CTinyASR",
             ],
             // Sparkle is a framework, and `make app` puts it in
             // Contents/Frameworks. SwiftPM builds a bare executable and has no
             // idea a bundle is coming, so the search path it would need at
             // runtime has to be stated here.
             linkerSettings: [
-                .unsafeFlags(["-L", tinyASR]),
                 .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
             ]
         ),
@@ -50,7 +46,6 @@ let package = Package(
             url: "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/TranscribeCpp.xcframework.zip",
             checksum: "f28118bb9223a5165319fff039af5ba0c8d645b55840ea9644c7d9ca88363ccd"
         ),
-        .systemLibrary(name: "CTinyASR"),
         // Objective-C only because Swift cannot catch an NSException; see
         // AmanuObjC.h.
         .target(name: "AmanuObjC"),

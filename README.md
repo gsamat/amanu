@@ -299,14 +299,13 @@ service, while Fands Software LLC is the application's publisher.
 ### macOS
 
 The macOS app is one Swift 6 package. SwiftPM builds the executable; `make app`
-builds the pinned LocalVQE and TinyASR libraries, then assembles and signs the
-application bundle without an Xcode project. Install Xcode's command-line
-tools, CMake and stable Rust via [rustup](https://rustup.rs/).
+builds the pinned LocalVQE native assets, then assembles and signs the
+application bundle without an Xcode project. Building from source requires
+CMake as well as Xcode's command-line tools.
 
 ```sh
 git clone https://github.com/gsamat/amanu.git
 cd amanu
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
 make app
 make run-app
 swift test

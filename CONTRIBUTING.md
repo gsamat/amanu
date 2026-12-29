@@ -11,13 +11,9 @@ changing macOS capture, permissions, or packaging. For Windows, follow
 build prerequisites, and use the [hardware checklist](https://github.com/gsamat/amanu/blob/windows-v0.6.2/windows/BETA.md) for
 capture, device, lifecycle, and installer changes.
 
-Keep changes focused and add a regression test before fixing a bug. On macOS,
-install stable Rust via rustup and build the native TinyASR library once per
-checkout (repeat after cleaning `.build`).
+Keep changes focused and add a regression test before fixing a bug. On macOS:
 
 ```sh
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-make tinyasr
 swift test
 python3 landing/tests/check.py
 python3 -m unittest discover -s Tests/scripts -p 'test_*.py'

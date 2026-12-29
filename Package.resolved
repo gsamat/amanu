@@ -1,5 +1,5 @@
 {
-  "originHash" : "2d6933ee5bbeca7bc839b7dc20eba97b9a1914563211094142c11ff191d09876",
+  "originHash" : "9d09d46472c3a03fa2a493681c1696576f2a3eb850728225dcf422110561338b",
   "pins" : [
     {
       "identity" : "fluidaudio",
@@ -26,6 +26,15 @@
       "state" : {
         "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
         "version" : "1.8.2"
+      }
+    },
+    {
+      "identity" : "tinyasrswift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/cayde-6/TinyASRSwift.git",
+      "state" : {
+        "revision" : "f85bf5ba860e70cf0ba51b54688661e005a03873",
+        "version" : "0.1.0"
       }
     }
   ],

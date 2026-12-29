@@ -6,6 +6,7 @@ license texts are included in every application bundle under
 
 | Component | Version | License |
 |---|---:|---|
+| [TinyASRSwift](https://github.com/cayde-6/TinyASRSwift/tree/v0.1.0) | 0.1.0 | Apache License 2.0 |
 | [TinyASR and TinyLID](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) | c2e03f2 | Apache License 2.0 |
 | [LocalVQE](https://github.com/localai-org/LocalVQE) (echo canceller) | f53063c | Apache License 2.0 |
 | [ggml](https://github.com/ggml-org/ggml), distributed with LocalVQE | c044a8e | MIT |
