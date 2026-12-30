@@ -232,7 +232,7 @@ actor ParakeetEngine: TranscriptionEngine {
     /// Group word timings into readable segments: break on sentence-ending
     /// punctuation (parakeet emits punctuation), a silence gap, or a hard
     /// length cap so a run-on speaker still wraps.
-    static func segments(from words: [WordTiming]) -> [TranscriptSegment] {
+    private static func segments(from words: [WordTiming]) -> [TranscriptSegment] {
         var out: [TranscriptSegment] = []
         var current: [WordTiming] = []
 

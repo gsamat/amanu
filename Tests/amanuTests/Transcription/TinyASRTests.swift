@@ -63,6 +63,30 @@ struct TinyASRTests {
         #expect(segments.map(\.end) == [31.2, 34])
     }
 
+    @Test("TinyASR keeps a one-second pause and splits at sentence endings")
+    func sentences() {
+        let segments = TinyASREngine.segments([
+            .init(text: "Ты", start: 0, end: 0.5),
+            .init(text: "здесь?", start: 1.5, end: 2),
+            .init(text: "Да!", start: 2, end: 3),
+            .init(text: "Слушаю.", start: 3, end: 4),
+            .init(text: "Говори", start: 4, end: 5),
+        ], offset: 30)
+        #expect(segments.map(\.text) == ["Ты здесь?", "Да!", "Слушаю.", "Говори"])
+        #expect(segments.map(\.start) == [30, 32, 33, 34])
+        #expect(segments.map(\.end) == [32, 33, 34, 35])
+    }
+
+    @Test("TinyASR caps uninterrupted speech at 60 words and keeps the last word")
+    func wordLimit() {
+        let words = (0...60).map { TinyASREngine.Word(text: String($0), start: Double($0), end: Double($0 + 1)) }
+        let segments = TinyASREngine.segments(words, offset: 0)
+        #expect(segments.map(\.text) == [words.prefix(60).map(\.text).joined(separator: " "), "60"])
+        #expect(segments.map(\.start) == [0, 60])
+        #expect(segments.map(\.end) == [60, 61])
+        #expect(TinyASREngine.segments([], offset: 30).isEmpty)
+    }
+
     @Test("The published TinyASR pack recognises speech with word timestamps",
           .enabled(if: ProcessInfo.processInfo.environment["AMANU_TINYASR_AUDIO"] != nil),
           .freshHome)

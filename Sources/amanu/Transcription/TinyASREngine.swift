@@ -1,5 +1,4 @@
 import CTinyASR
-import FluidAudio
 import Foundation
 
 actor TinyASREngine: TranscriptionEngine {
@@ -39,9 +38,21 @@ actor TinyASREngine: TranscriptionEngine {
     }
 
     static func segments(_ words: [Word], offset: TimeInterval) -> [TranscriptSegment] {
-        ParakeetEngine.segments(from: words.map {
-            WordTiming(word: $0.text, startTime: offset + $0.start, endTime: offset + $0.end)
-        })
+        var result: [TranscriptSegment] = []
+        var first = 0
+        for (index, word) in words.enumerated() {
+            let next = index + 1
+            let pause = next < words.count && words[next].start - word.end > 1
+            let endsSentence = word.text.hasSuffix(".") || word.text.hasSuffix("?") || word.text.hasSuffix("!")
+            guard pause || endsSentence || next - first >= 60 || next == words.count else { continue }
+
+            result.append(TranscriptSegment(
+                start: offset + words[first].start,
+                end: offset + word.end,
+                text: words[first..<next].map(\.text).joined(separator: " ")))
+            first = next
+        }
+        return result
     }
 
     private struct Failure: Error, CustomStringConvertible {
