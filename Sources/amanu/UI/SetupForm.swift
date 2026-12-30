@@ -186,8 +186,10 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     private let modelStorage = ModelStorage()
     private let whisperModelStore = WhisperModelStore()
     private let gigaAMModelStore = GigaAMModelStore()
+    private let tinyASRModelStore = TinyASRModelStore()
     private var whisperDownloadTask: Task<Void, Never>?
     private var gigaAMDownloadTask: Task<Void, Never>?
+    private var tinyASRDownloadTask: Task<Void, Never>?
     private var liveDownloadTask: Task<Void, Never>?
     private var liveDownloading = false
     /// What parakeet weighs on disk once it is there — measured, not quoted:
@@ -387,6 +389,8 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         parakeetProgress = nil
         whisperDownloadTask?.cancel()
         whisperDownloadTask = nil
+        tinyASRDownloadTask?.cancel()
+        tinyASRDownloadTask = nil
         gigaAMDownloadTask?.cancel()
         gigaAMDownloadTask = nil
     }
@@ -432,6 +436,9 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             ("gigaam", "GigaAM v4", localised(
                 "Alternative for Russian · about 255 MB",
                 "Альтернатива для русского · около 255 МБ")),
+            ("tinyasr", "TinyASR", localised(
+                "English, Russian, Ukrainian · about 39 MB",
+                "Английский, русский, украинский · около 39 МБ")),
         ]
         let localCards = localChoices.map { id, title, detail in
             let download = SetupLayout.actionButton(
@@ -474,7 +481,11 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         progress.alignment = .centerY
         progress.spacing = 8
 
-        let localOptions = NSStackView(views: [SetupLayout.cards(localEngineCards.cards), progress])
+        let localOptions = NSStackView(views: [
+            SetupLayout.cards(Array(localCards.prefix(2))),
+            SetupLayout.cards(Array(localCards.dropFirst(2))),
+            progress,
+        ])
         localOptions.orientation = .vertical
         localOptions.alignment = .leading
         localOptions.spacing = 9
@@ -1471,11 +1482,25 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         parakeetStatus.stringValue = ""
         if engine == "whisper" {
             downloadWhisperIfNeeded()
+        } else if engine == "tinyasr" {
+            downloadTinyASRIfNeeded()
         } else if engine == "gigaam" {
             downloadGigaAMIfNeeded()
         } else {
             downloadParakeetIfNeeded()
         }
+    }
+
+    private func downloadTinyASRIfNeeded() {
+        guard tinyASRModelStore.bytesOnDisk == 0, tinyASRDownloadTask == nil else { return }
+        tinyASRDownloadTask = startVerifiedDownload(
+            engine: "tinyasr",
+            asset: TinyASRModelStore.id,
+            download: { [tinyASRModelStore] progress in
+                try await tinyASRModelStore.download(progress: progress)
+            },
+            clearTask: { [weak self] in self?.tinyASRDownloadTask = nil })
+        refresh()
     }
 
     private func downloadGigaAMIfNeeded() {
@@ -1778,6 +1803,10 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
                 engine == "auto" && Platform.supportsAnyLocalEngine
                 ? localised(" Local fallback (\(local)): ", " Резервный локальный движок (\(local)): ") + unsupported
                 : " " + unsupported
+        } else if local == "tinyasr", policy.fixedLanguage == nil {
+            note += localised(
+                " TinyASR chooses one language per track (English, Russian or Ukrainian).",
+                " TinyASR выбирает один язык для каждой дорожки (английский, русский или украинский).")
         } else if local == "gigaam" {
             note +=
                 engine == "auto"
@@ -2024,6 +2053,7 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
         guard Platform.supportsLocalEngine(engine) else { return true }
         switch engine {
         case "whisper": return whisperModelStore.bytesOnDisk > 0
+        case "tinyasr": return tinyASRModelStore.bytesOnDisk > 0
         case "gigaam": return gigaAMModelStore.bytesOnDisk > 0
         default: return parakeetIsHere()
         }
@@ -2326,6 +2356,7 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     private func localModel(_ id: String) -> ModelStorage.Model {
         switch id {
         case "whisper": return modelStorage.whisperModel()
+        case "tinyasr": return modelStorage.tinyASRModel()
         case "gigaam": return modelStorage.gigaAMModel()
         default: return modelStorage.parakeet(version: ParakeetEngine.configuredVersion())
         }
@@ -2338,6 +2369,7 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     private func localModelIsDownloading(_ id: String) -> Bool {
         switch id {
         case "whisper": return whisperDownloadTask != nil
+        case "tinyasr": return tinyASRDownloadTask != nil
         case "gigaam": return gigaAMDownloadTask != nil
         default: return parakeetDownload != nil
         }
@@ -2346,6 +2378,7 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
     private func localModelMegabytes(_ id: String) -> Int {
         switch id {
         case "whisper": 550
+        case "tinyasr": 39
         case "gigaam": 255
         default: Self.parakeetMegabytes
         }
@@ -2395,7 +2428,8 @@ final class SetupForm: NSObject, NSTextFieldDelegate {
             missingLocalModel: localModelIsWantedAndMissing
                 ? transcriptionChoice.localEngine : nil,
             localModelDownloading: parakeetDownload != nil || whisperDownloadTask != nil
-                || gigaAMDownloadTask != nil,
+                || gigaAMDownloadTask != nil
+                || tinyASRDownloadTask != nil,
             liveModelWanted: liveLocal,
             liveModelReady: liveLocal && liveModelStore.isReady(language: prompt),
             liveModelDownloading: liveDownloading,

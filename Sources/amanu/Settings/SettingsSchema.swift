@@ -168,9 +168,9 @@ enum SettingsSchema {
             return liveEntries + [
                 Entry(["transcription", "engine"], localised("Engine", "Движок"),
                       localised(
-                          "auto: the cloud engine when there's a key and the network answers, local Whisper or GigaAM otherwise; parakeet needs Apple Silicon.",
-                          "auto — облачный движок, когда есть ключ и отвечает сеть, иначе локальные Whisper или GigaAM; parakeet нужен Apple Silicon."),
-                      .choice(["auto", "assemblyai", "openai", "elevenlabs", "whisper", "gigaam"]),
+                          "auto: the cloud engine when there's a key and the network answers, the selected local model otherwise; parakeet needs Apple Silicon.",
+                          "auto — облачный движок, когда есть ключ и отвечает сеть, иначе выбранная локальная модель; parakeet нужен Apple Silicon."),
+                      .choice(["auto", "assemblyai", "openai", "elevenlabs", "whisper", "gigaam", "tinyasr"]),
                       default: "auto", askedInSetup: true),
                 Entry(["transcription", "cloud"], localised("Cloud engine", "Облачный движок"),
                       localised(
@@ -180,9 +180,9 @@ enum SettingsSchema {
                 Entry(["transcription", "local_engine"],
                       localised("Local engine", "Локальный движок"),
                       localised(
-                          "Which private model auto uses when the cloud is unavailable. Whisper and GigaAM run on Intel CPUs.",
-                          "Какую локальную модель auto использует, когда облако недоступно. Whisper и GigaAM работают на Intel."),
-                      .choice(["whisper", "gigaam"]),
+                          "Which private model auto uses when the cloud is unavailable. Whisper, GigaAM and TinyASR run on Intel CPUs.",
+                          "Какую локальную модель auto использует, когда облако недоступно. Whisper, GigaAM и TinyASR работают на Intel."),
+                      .choice(["whisper", "gigaam", "tinyasr"]),
                       default: "whisper", askedInSetup: true),
             ]
         }
@@ -191,7 +191,7 @@ enum SettingsSchema {
                   localised(
                       "auto: the cloud engine when there's a key and the network answers, parakeet otherwise.",
                       "auto — облачный движок, когда есть ключ и отвечает сеть, иначе parakeet."),
-                      .choice(["auto", "assemblyai", "openai", "elevenlabs", "parakeet", "whisper", "gigaam"]), default: "auto", askedInSetup: true),
+                      .choice(["auto", "assemblyai", "openai", "elevenlabs", "parakeet", "whisper", "gigaam", "tinyasr"]), default: "auto", askedInSetup: true),
             Entry(["transcription", "cloud"], localised("Cloud engine", "Облачный движок"),
                   localised(
                       "Which service auto uploads to when a key is available.",
@@ -202,7 +202,7 @@ enum SettingsSchema {
                   localised(
                       "Which private model auto uses when the cloud is unavailable.",
                       "Какую локальную модель auto использует, когда облако недоступно."),
-                  .choice(["parakeet", "whisper", "gigaam"]),
+                  .choice(["parakeet", "whisper", "gigaam", "tinyasr"]),
                   default: "parakeet", askedInSetup: true),
             Entry(["transcription", "model"], localised("Parakeet model", "Модель parakeet"),
                   localised(

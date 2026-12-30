@@ -147,6 +147,7 @@ private enum RecordingsEngineName {
         case "local", "parakeet": return "Parakeet"
         case "whisper": return "Whisper"
         case "gigaam": return "GigaAM"
+        case "tinyasr": return "TinyASR"
         case "assemblyai": return "AssemblyAI"
         case "openai": return "OpenAI"
         case "elevenlabs": return "ElevenLabs"

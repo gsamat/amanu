@@ -108,7 +108,7 @@ enum AnalyticsCatalogue {
             "trigger": ["manual", "mic-activity", "calendar"],
             "model": [
                 "parakeet-v3", "parakeet-v2", "gpt-4o-transcribe-diarize", "universal",
-                "scribe_v2", "whisper-large-v3-turbo", "gigaam-v3",
+                "scribe_v2", "whisper-large-v3-turbo", "gigaam-v3", TinyASRModelStore.id,
                 "default", "claude-opus-5", "gpt-5", "qwen3:8b",
                 "custom", "custom-local", "unknown",
             ],
@@ -154,6 +154,8 @@ enum AnalyticsCatalogue {
         case "whisper":
             return provenance == WhisperModelStore.defaultManifest.id
                 ? "whisper-large-v3-turbo" : "custom"
+        case "tinyasr":
+            return provenance == TinyASRModelStore.id ? provenance : "custom"
         case "gigaam":
             return provenance == GigaAMModelStore.defaultManifest.id ? "gigaam-v3" : "custom"
         default:

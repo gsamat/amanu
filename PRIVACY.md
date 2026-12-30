@@ -9,7 +9,7 @@ choose.
 
 - Recording is local. Microphone audio, system audio, and optional live
   transcription are captured and stored on your computer.
-- Parakeet, Whisper, and GigaAM transcription run locally. The optional live
+- Parakeet, Whisper, GigaAM and TinyASR (macOS) run locally. The optional live
   transcript runs locally by default via a separate streaming model on both
   platforms; on macOS, if you explicitly choose Google Gemini, OpenAI, or
   Deepgram as the live provider, Amanu streams live microphone and system audio
@@ -49,7 +49,8 @@ retention period, and deletion instructions are in [What Amanu sends](docs/analy
 On macOS, Sparkle checks `amanu.me/appcast.xml` for updates and downloads a
 selected release from GitHub. Installed Windows copies check the separate stable
 Velopack feed on GitHub; portable copies do not update themselves. Local model
-setup downloads model files from their hosting services, including Hugging Face.
+setup downloads model files from their hosting services, including Hugging Face
+and GitHub (TinyASR).
 These requests expose ordinary network metadata such as the IP address and user
 agent to the destination; they do not include meeting content. The
 product-analytics switch controls usage reporting separately from updates and

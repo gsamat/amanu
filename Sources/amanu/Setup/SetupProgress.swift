@@ -185,6 +185,7 @@ struct SetupProgress: Equatable {
         switch engine {
         case "whisper": return "Whisper"
         case "gigaam": return "GigaAM"
+        case "tinyasr": return "TinyASR"
         default: return "parakeet"
         }
     }

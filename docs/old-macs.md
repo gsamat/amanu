@@ -11,14 +11,14 @@ They get conflated constantly, so start here:
 - **macOS 14.2 or later.** A software floor. It applies to every Mac.
 - **Apple Silicon for Core ML / FluidAudio models.** Parakeet, live
   transcription (Nemotron), and local VBx speaker diarization require Apple
-  Silicon. Local **Whisper** (`whisper.cpp`) and **GigaAM** (`transcribe.cpp`)
+  Silicon. Local **Whisper** (`whisper.cpp`), **GigaAM** (`transcribe.cpp`) and **TinyASR**
   ship universal x86_64/arm64 binaries and can run on Intel CPUs alongside the
   cloud engines; recording, archiving, naming, summaries and the whole
   interface are architecture-blind.
 
 macOS 14 runs on Intel Macs from 2018–2020. **The OS floor does not exclude
 Intel by itself**, and an Intel Mac new enough to run macOS 14.2 can use cloud
-transcription as well as local Whisper or GigaAM on CPU.
+transcription as well as local Whisper, GigaAM or TinyASR on CPU.
 
 ## What the macOS 14.2 floor is made of
 
